@@ -29,6 +29,7 @@
       mold
       sccache
 
+      nixd
       perf
     ];
   in {
@@ -43,6 +44,7 @@
       RUST_SRC_PATH = "${rustpkgs}/lib/rustlib/src/rust/library";
       LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
       LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath nativeBuildInputs;
+      CARGO_PROFILE_DEV_CODEGEN_BACKEND = "cranelift";
     };
   });
 }

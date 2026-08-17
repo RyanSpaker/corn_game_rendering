@@ -3,4 +3,19 @@ name = "corn_game_rendering"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+name = "corn_game_rendering"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
 [dependencies]
+bevy = { version = "0.19.1", features = ["dynamic_linking", "free_camera"] }
+bevy-inspector-egui = "0.37.0"
+bytemuck = "1.25.2"
+thiserror = "2.0.20"
