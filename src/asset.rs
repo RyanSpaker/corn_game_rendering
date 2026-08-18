@@ -2,7 +2,7 @@
 //! - The corn asset should be a gltf with a .corn extension.
 //! - The gltf should have the corn model alone, seperated into LODs, with the LOD mesh(es) being a child of the LOD.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use bevy::{
     asset::{
         AsAssetId, AssetLoader, AssetPath, ErasedAssetLoader, ErasedLoadedAsset, 
@@ -38,7 +38,7 @@ impl Plugin for CornAssetPlugin{
             .register_asset_reflect::<CornAsset>()
             .add_plugins(RenderAssetPlugin::<PreparedCornAsset>::default());
         if let Some(path) = self.default_corn_model.clone(){
-            app.add_observer(DefaultCornModel::get_observer(path));
+            DefaultCornModel::register_default(path, app);
         }
     }
     fn finish(&self, app: &mut App) {
@@ -58,21 +58,18 @@ impl AsAssetId for CornModel{
     }
 }
 
-/// Tag Component that is replaced with the default corn model asset upon spawn
+/// Tag Component that loads the default corn model asset on add
 #[derive(Debug, Clone, PartialEq, Reflect, Component)]
 #[reflect(Component)] #[component(storage="SparseSet")]
 pub struct DefaultCornModel;
+static DEFAULT_MODEL_PARAMS: OnceLock<(AssetPath<'static>, AssetServer)> = OnceLock::new();
 impl DefaultCornModel{
-    fn get_observer(path: AssetPath<'static>) -> impl FnMut(On<Add, Self>, Res<AssetServer>, Commands) {
-        move |
-            trigger: On<Add, Self>,
-            asset_server: Res<AssetServer>,
-            mut commands: Commands
-        | {
-            commands.entity(trigger.entity)
-                .remove::<Self>()
-                .insert(CornModel(asset_server.load(&path)));
-        }
+    fn register_default(path: AssetPath<'static>, app: &mut App){
+        DEFAULT_MODEL_PARAMS.set((path, app.get_asset_server().clone())).unwrap();
+        app.register_required_components_with::<DefaultCornModel, CornModel>(|| {
+            let (path, server ) = DEFAULT_MODEL_PARAMS.get().unwrap();
+            CornModel(server.load(path))
+        });
     }
 }
 
@@ -224,3 +221,77 @@ impl RenderAsset for PreparedCornAsset{
     }
 }
 
+#[cfg(test)]
+mod test{
+    use super::*;
+    use bevy::{asset::LoadState, gltf::GltfPlugin, log::LogPlugin, mesh::MeshPlugin, world_serialization::WorldSerializationPlugin};
+
+    fn create_app() -> App{
+        let mut app = App::new();
+        app.add_plugins((
+            LogPlugin::default(),
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            WorldSerializationPlugin,
+            MeshPlugin,
+            GltfPlugin::default(),
+            CornAssetPlugin::default()
+        ));
+        app.finish();
+        app.cleanup();
+        app
+    }
+    const LARGE_ITERATION_COUNT: usize = 10000;
+
+    fn run_app_until(app: &mut App, mut predicate: impl FnMut(&mut World) -> Option<()>) {
+        for _ in 0..LARGE_ITERATION_COUNT {
+            app.update();
+            if predicate(app.world_mut()).is_some() {
+                return;
+            }
+        }
+
+        panic!("Ran out of loops to return `Some` from `predicate`");
+    }
+
+    fn load_corn_model(app: &mut App, path: &'static str) -> Handle<CornAsset>{
+        app.update();
+        let asset_server = app.get_asset_server().clone();
+        let handle = asset_server.load(path);
+        let id = handle.id();
+        app.update();
+        run_app_until(app, |_world| {
+            let load_state = asset_server.get_load_state(id).unwrap();
+            match load_state {
+                LoadState::Loaded => Some(()),
+                LoadState::Failed(err) => panic!("{err}"),
+                _ => None,
+            }
+        });
+        handle
+    }
+
+    #[test]
+    fn corn_asset_load(){
+        let mut app = create_app();
+        let handle = load_corn_model(&mut app, "test_corn.glb");
+        // Ensure data is created correctly
+        let corn_assets = app.world().resource::<Assets<CornAsset>>();
+        let meshes = app.world().resource::<Assets<Mesh>>();
+        let asset = corn_assets.get(handle.id()).expect("Failed to get corn asset after loading");
+        let mesh = meshes.get(asset.mesh.id()).expect("Faield to get mesh from loaded corn asset");
+        let indices = mesh.indices().expect("Loaded corn mesh lacked indices");
+        assert_eq!(indices.len(), 19401);
+        assert_eq!(asset.lod_info.len(), 6);
+        let mut sum = 0;
+        for (i, CornLOD { index_count, index_offset }) in asset.lod_info.iter().enumerate(){
+            assert_eq!(
+                sum, *index_offset, 
+                "LOD {}'s index offset: {}, should equal the sum of prior LOD's index count: {} from {:?}",
+                i, *index_offset, sum, asset.lod_info.iter().take(i).cloned().collect::<Vec<CornLOD>>()
+            );
+            sum += *index_count;
+        }
+        assert_eq!(indices.len(), sum, "Sum of LOD index count: {} from {:?}, should equal unified mesh index count: {:?}", sum, asset.lod_info, indices.len());
+    }
+}
