@@ -1,11 +1,12 @@
 use bevy::{
     asset::{AsAssetId, Assets}, 
-    ecs::{component::ComponentId, query::*}
+    ecs::{component::ComponentId, query::*, resource::IS_RESOURCE},
+    utils::DebugName
 };
 use std::{any::type_name, marker::PhantomData};
 
 /// Query Param for automatically resolving AsAssetId Components to their loaded assets
-pub struct AsAsset<T: AsAssetId>(PhantomData<T>);
+pub struct AssetOf<T: AsAssetId>(PhantomData<T>);
 
 pub struct AssetFetch<'w, T: AsAssetId>{
     component: <&'static T as WorldQuery>::Fetch<'w>,
@@ -22,7 +23,7 @@ pub struct AssetState<T: AsAssetId>{
     res_id: ComponentId,
 }
 
-unsafe impl<T: AsAssetId> WorldQuery for AsAsset<T>{
+unsafe impl<T: AsAssetId> WorldQuery for AssetOf<T>{
     type Fetch<'w> = AssetFetch<'w, T>;
     type State = AssetState<T>;
 
@@ -96,14 +97,25 @@ unsafe impl<T: AsAssetId> WorldQuery for AsAsset<T>{
 
     fn init_nested_access(
         state: &Self::State,
-        _system_name: Option<&str>,
+        system_name: Option<&str>,
         access: &mut FilteredAccessSet,
         _world: bevy::ecs::world::unsafe_world_cell::UnsafeWorldCell,
     ) {
-        access.add_resource_read(state.res_id);
+        let mut filter = FilteredAccess::default();
+        filter.add_read(state.res_id);
+        filter.and_with(IS_RESOURCE);
+        if access.get_conflicts_single(&filter).is_empty(){
+            access.add(filter);
+            return
+        }
+        panic!(
+            "error[B0002]: AssetOf<{}> in system {:?} conflicts with a previous system parameter. Consider removing the duplicate access. See: https://bevy.org/learn/errors/b0002", 
+            DebugName::type_name::<T>(), 
+            system_name
+        );
     }
 }
-unsafe impl<T: AsAssetId> QueryData for AsAsset<T>{
+unsafe impl<T: AsAssetId> QueryData for AssetOf<T>{
     type ReadOnly = Self;
     type Item<'w, 's> = &'w T::Asset;
     
@@ -130,8 +142,8 @@ unsafe impl<T: AsAssetId> QueryData for AsAsset<T>{
         <&T as QueryData>::iter_access(&state.component)
     }
 }
-unsafe impl<T: AsAssetId> ReadOnlyQueryData for AsAsset<T>{}
-unsafe impl<T: AsAssetId> IterQueryData for AsAsset<T>{}
+unsafe impl<T: AsAssetId> ReadOnlyQueryData for AssetOf<T>{}
+unsafe impl<T: AsAssetId> IterQueryData for AssetOf<T>{}
 
 #[cfg(test)]
 mod test{
@@ -172,7 +184,7 @@ mod test{
             assets.get(query.id()).expect("Faield to find mesh in asset server");
         }).unwrap();
         app.world_mut().run_system_once(|
-            query: Query<AsAsset<Mesh3d>>    
+            query: Query<AssetOf<Mesh3d>>    
         |{
             let mesh = query.into_iter().next().unwrap();
             assert!(mesh.attributes().count() == 1, "Mesh was inserted with 1 attribute but was retrieved with {} attributes", mesh.attributes().count());
