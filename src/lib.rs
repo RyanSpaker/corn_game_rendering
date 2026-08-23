@@ -1,5 +1,3 @@
+pub mod asset_query;
 pub mod asset;
-
-pub fn hello() {
-    println!("Hello, World!");
-}
+pub mod data;
