@@ -224,7 +224,7 @@ impl RenderAsset for PreparedCornAsset{
 #[cfg(test)]
 mod test{
     use super::*;
-    use bevy::{asset::LoadState, gltf::GltfPlugin, log::LogPlugin, mesh::MeshPlugin, world_serialization::WorldSerializationPlugin};
+    use bevy::{asset::LoadState, gltf::GltfPlugin, image::{CompressedImageFormatSupport, CompressedImageFormats}, log::LogPlugin, mesh::MeshPlugin, world_serialization::WorldSerializationPlugin};
 
     fn create_app() -> App{
         let mut app = App::new();
@@ -237,6 +237,7 @@ mod test{
             GltfPlugin::default(),
             CornAssetPlugin::default()
         ));
+        app.insert_resource(CompressedImageFormatSupport(CompressedImageFormats::all()));
         app.finish();
         app.cleanup();
         app

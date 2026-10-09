@@ -15,11 +15,16 @@
       inherit system;
       config.allowUnfree = true; 
     };
+    libraries = with pkgs; [
+      libX11  libXcursor libXi libXrandr
+      libxkbcommon 
+      alsa-lib 
+      udev
+      vulkan-tools vulkan-headers vulkan-loader vulkan-validation-layers
+      wayland
+    ];
     nativeBuildInputs = with pkgs; [
       pkg-config
-      libX11 libXcursor libXi libXrandr # To use the x11 feature
-      vulkan-tools vulkan-headers vulkan-loader vulkan-validation-layers
-      wayland libxkbcommon alsa-lib udev
       # for deps that need to compile c via clang
       llvmPackages.clang
       llvmPackages.bintools
@@ -31,7 +36,7 @@
 
       nixd
       perf
-    ];
+    ] ++ libraries;
   in {
     formatter = pkgs.nixpkgs-fmt;
 
@@ -43,7 +48,7 @@
       # needed for rust-analyzer
       RUST_SRC_PATH = "${rustpkgs}/lib/rustlib/src/rust/library";
       LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
-      LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath nativeBuildInputs;
+      LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath libraries;
       CARGO_PROFILE_DEV_CODEGEN_BACKEND = "cranelift";
     };
   });

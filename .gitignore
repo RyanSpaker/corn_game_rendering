@@ -5,3 +5,5 @@
 .envrc
 /.direnv
 /shaders/**/*.meta
+/deprecated
+/assets

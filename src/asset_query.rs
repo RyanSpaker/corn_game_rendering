@@ -181,12 +181,12 @@ mod test{
             assets: Res<Assets<Mesh>>
         | {
             println!("Standard system success");
-            assets.get(query.id()).expect("Faield to find mesh in asset server");
+            assets.get(query.id()).expect("Failed to find mesh in asset server");
         }).unwrap();
         app.world_mut().run_system_once(|
-            query: Query<AssetOf<Mesh3d>>    
+            query: Single<AssetOf<Mesh3d>>    
         |{
-            let mesh = query.into_iter().next().unwrap();
+            let mesh = query.into_inner();
             assert!(mesh.attributes().count() == 1, "Mesh was inserted with 1 attribute but was retrieved with {} attributes", mesh.attributes().count());
             let attribute = mesh.attribute(Mesh::ATTRIBUTE_POSITION).expect("Failed to find the position attribute on inserted mesh");
             assert!(attribute.len() == 1, "Mesh had {} vertex positions instead of 1", attribute.len());
