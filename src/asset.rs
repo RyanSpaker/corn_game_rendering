@@ -121,6 +121,9 @@ impl CornAssetLoader{
         }));
         lods.sort_by(|(_, a), (_, b)| b.cmp(a));
         // Merge lods, construct lod info
+        if lods.is_empty() {
+            return Err(CornAssetLoadError::NoMeshesFound);
+        }
         let mut unified_mesh = lods[0].0.pop().unwrap().clone();
         let mut lod_info: Vec<CornLOD> = vec![];
         let mut index_offset = 0;
@@ -202,10 +205,9 @@ impl RenderAsset for PreparedCornAsset{
             return Ok(Self{mesh, lod_info, indirect_buffer: asset.indirect_buffer.clone()});
         }
         // Create indirect buffer
-        let data: Vec<u32> = lod_info.iter().map( 
-            |CornLOD{index_count, index_offset}| 
+        let data: Vec<u32> = lod_info.iter().flat_map(|CornLOD { index_count, index_offset }|
             [*index_count as u32, 0, *index_offset as u32, 0, 0]
-        ).flatten().collect();
+        ).collect();
         let indirect_buffer = render_device.create_buffer_with_data(&BufferInitDescriptor{
             label: Some("Corn Asset Indirect Buffer"),
             contents: bytemuck::cast_slice(&data),
@@ -231,7 +233,7 @@ mod test{
         app.add_plugins((
             LogPlugin::default(),
             TaskPoolPlugin::default(),
-            AssetPlugin::default(),
+            AssetPlugin { file_path: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assets").into(), ..default() },
             WorldSerializationPlugin,
             MeshPlugin,
             GltfPlugin::default(),

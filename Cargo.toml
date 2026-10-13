@@ -15,7 +15,14 @@ opt-level = 1
 opt-level = 3
 
 [dependencies]
-bevy = { version = "0.19.1", features = ["dynamic_linking", "free_camera"] }
+bevy = { version = "0.19.1", features = ["free_camera"] }
 bevy-inspector-egui = "0.37.0"
 bytemuck = "1.25.2"
 thiserror = "2.0.20"
+
+[features]
+default = ["dynamic"]
+# Disable for wasm and portable static native builds.
+dynamic = ["bevy/dynamic_linking"]
+webgpu = ["bevy/webgpu"]
+webgl = ["bevy/webgl2"]

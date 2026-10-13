@@ -1,0 +1,20 @@
+use bevy::{prelude::*, render::extract_resource::ExtractResource};
+
+/// Inspector-editable quality budget and logging. CPU/GPU pass times and GPU
+/// counts are also published to DiagnosticsStore by RenderDiagnosticsPlugin.
+#[derive(Resource, Reflect, Clone, ExtractResource)]
+#[reflect(Resource)]
+pub struct CornRenderSettings {
+    pub max_instances_per_field: u32,
+    pub performance_logging: bool,
+    pub log_interval_frames: u32,
+}
+impl Default for CornRenderSettings {
+    fn default() -> Self {
+        Self {
+            max_instances_per_field: 4_000_000,
+            performance_logging: false,
+            log_interval_frames: 120,
+        }
+    }
+}

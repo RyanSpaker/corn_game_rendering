@@ -14,7 +14,7 @@ pub struct AssetFetch<'w, T: AsAssetId>{
 }
 impl<'w, T: AsAssetId> Clone for AssetFetch<'w, T>{
     fn clone(&self) -> Self {
-        Self{component: self.component.clone(), assets: self.assets}
+        Self{component: self.component, assets: self.assets}
     }
 }
 
@@ -34,35 +34,35 @@ unsafe impl<T: AsAssetId> WorldQuery for AssetOf<T>{
         }
     }
 
-    unsafe fn init_fetch<'w, 's>(
+    unsafe fn init_fetch<'w>(
         world: bevy::ecs::world::unsafe_world_cell::UnsafeWorldCell<'w>,
-        state: &'s Self::State,
+        state: &Self::State,
         last_run: bevy::ecs::change_detection::Tick,
         this_run: bevy::ecs::change_detection::Tick,
     ) -> Self::Fetch<'w> {
         let component = unsafe { <&T as WorldQuery>::init_fetch(world, &state.component, last_run, this_run) };
         let assets = unsafe { world.get_resource::<Assets<T::Asset>>()
-            .expect(format!(
+            .unwrap_or_else(|| panic!(
                 "Assets<{0}> resource not found — did you register the asset type with `app.init_asset::<{0}>()`?", 
                 type_name::<T::Asset>()
-            ).as_ref()) };
+            )) };
         Self::Fetch{component, assets}
     }
 
     const IS_DENSE: bool = <&T as WorldQuery>::IS_DENSE;
 
-    unsafe fn set_archetype<'w, 's>(
+    unsafe fn set_archetype<'w>(
         fetch: &mut Self::Fetch<'w>,
-        state: &'s Self::State,
+        state: &Self::State,
         archetype: &'w bevy::ecs::archetype::Archetype,
         table: &'w bevy::ecs::storage::Table,
     ) {
         unsafe { <&T as WorldQuery>::set_archetype(&mut fetch.component, &state.component, archetype, table) };
     }
 
-    unsafe fn set_table<'w, 's>(
+    unsafe fn set_table<'w>(
         fetch: &mut Self::Fetch<'w>,
-        state: &'s Self::State,
+        state: &Self::State,
         table: &'w bevy::ecs::storage::Table,
     ) {
         unsafe { <&T as WorldQuery>::set_table(&mut fetch.component, &state.component, table) };
@@ -75,10 +75,10 @@ unsafe impl<T: AsAssetId> WorldQuery for AssetOf<T>{
     fn init_state(world: &mut bevy::ecs::world::World) -> Self::State {
         let component = <&T as WorldQuery>::init_state(world);
         let res_id = world.component_id::<Assets<T::Asset>>()
-            .expect(format!(
+            .unwrap_or_else(|| panic!(
                 "Assets<{0}> resource not found — did you register the asset type with `app.init_asset::<{0}>()`?", 
                 type_name::<T::Asset>()
-            ).as_ref());
+            ));
         Self::State{component, res_id}
     }
 
