@@ -5,6 +5,7 @@ pub mod asset_query;
 pub mod data;
 pub mod diagnostics;
 pub mod field;
+mod inspector;
 mod render;
 
 use bevy::{asset::embedded_asset, prelude::*, render::diagnostic::RenderDiagnosticsPlugin};
@@ -34,6 +35,7 @@ impl Plugin for CornRenderingPlugin {
             .register_type::<asset::CornModel>()
             .register_type::<diagnostics::CornRenderSettings>()
             .init_resource::<diagnostics::CornRenderSettings>();
+        inspector::register(app);
         render::install(app);
     }
 }
