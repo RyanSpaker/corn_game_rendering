@@ -6,13 +6,21 @@ struct Vertex {
     @location(2) rotation: vec2<f32>,
     @location(3) lod: u32,
 }
-struct Output { @builtin(position) position: vec4<f32>, @location(0) @interpolate(flat) lod: u32 }
+struct Output { 
+    @builtin(position) position: vec4<f32>, 
+#ifdef DEBUG 
+    @location(0) @interpolate(flat) lod: u32 
+#endif
+}
 @vertex
 fn vertex(vertex: Vertex) -> Output {
     let p = vertex.position * vertex.offset_scale.w;
     let rotation = vertex.rotation;
     let local = vec3<f32>(p.x * rotation.y + p.z * rotation.x, p.y, -p.x * rotation.x + p.z * rotation.y) + vertex.offset_scale.xyz;
-    return Output(config.clip_from_field * vec4<f32>(local, 1.0), vertex.lod);
+    return Output(
+        config.clip_from_field * vec4<f32>(local, 1.0), 
+        vertex.lod
+    );
 }
 @fragment
 fn fragment(vertex: Output) -> @location(0) vec4<f32> {

@@ -12,7 +12,7 @@ pub struct CornRenderSettings {
 impl Default for CornRenderSettings {
     fn default() -> Self {
         Self {
-            max_instances_per_field: 4_000_000,
+            max_instances_per_field: 256_u32.pow(3),
             performance_logging: false,
             log_interval_frames: 120,
         }

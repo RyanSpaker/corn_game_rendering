@@ -35,33 +35,45 @@ fn setup(
         .iter()
         .find_map(|s| s.strip_prefix("--side=").and_then(|s| s.parse().ok()))
         .unwrap_or(512);
+
+    let cpu = args.iter().any(|a| a == "--cpu");
+    let gen_cpu = args.iter().any(|a| a == "--gen-cpu") || cpu;
+    let comp_cpu = args.iter().any(|a| a == "--comp-cpu") || cpu;
+    let hex = args.iter().any(|a| a == "--hex");
+    let indiv = args.iter().any(|a| a == "--individual");
+
     let config = CornPipelineConfig {
-        layout: if args.iter().any(|a| a == "--hex") {
+        layout: if hex {
             CornLayout::Hexagonal
         } else {
             CornLayout::Rectangular
         },
-        backend: if args.iter().any(|a| a == "--cpu") {
+        generator: CornGenerator::PreGenerated,
+        generation_backend: if gen_cpu {
             CornBackend::Cpu
         } else {
             CornBackend::Auto
         },
-        draw_mode: if args.iter().any(|a| a == "--individual") {
+        compact_backend: if comp_cpu {
+            CornBackend::Cpu
+        } else {
+            CornBackend::Auto
+        },
+        draw_mode: if indiv {
             CornDrawMode::IndividualIndirect
         } else {
             CornDrawMode::MultiDraw
         },
     };
-    commands.spawn(CornFieldBundle::new(
-        CornField {
-            columns: side,
-            rows: side,
-            spacing: Vec2::ONE*0.1,
-            ..default()
-        },
-        support::model(&mut meshes, &mut models),
-        configs.add(config),
-        materials.add(CornMaterial::default()),
+    commands.spawn((
+        CornField::Generated(FieldDesc { 
+            half_extents: Vec2::ONE*side as f32,
+            spacing: if hex {FieldSpacing::Hex(1.0)} else {FieldSpacing::Rect(Vec2::ONE)},
+            ..Default::default()
+        }),
+        CornModel(support::model(&mut meshes, &mut models)),
+        CornPipeline(configs.add(config)),
+        CornMaterialHandle(materials.add(CornMaterial::default())),
     ));
     commands.spawn((
         Camera3d::default(),

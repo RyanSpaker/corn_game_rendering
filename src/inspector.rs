@@ -1,7 +1,7 @@
 //! Inspector overrides for field geometry and material LOD transitions.
 use std::any::Any;
 
-use bevy::prelude::*;
+use bevy::{camera::visibility::VisibilitySystems::CalculateBounds, prelude::*};
 use bevy_inspector_egui::{
     egui::{self, Color32, DragValue, Id, RichText, Sense, Stroke, pos2, vec2},
     inspector_egui_impls::{InspectorEguiImpl, InspectorPrimitive},

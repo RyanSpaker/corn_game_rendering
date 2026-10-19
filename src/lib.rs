@@ -60,5 +60,7 @@ pub enum CornFieldError {
     #[error("field instance count overflows u32")]
     CountOverflow,
     #[error("Invalid Field Description")]
-    InvalidFieldDesc
+    InvalidFieldDesc,
+    #[error("Corn Field LOD Cutoffs are invalid, must be not NAN, >0, and must contain no more than lod count-1")]
+    InvalidCutoffs
 }

@@ -37,12 +37,7 @@ pub enum CornGenerator{
     #[default]
     Manual,
     /// Pre-computed via a field descriptor
-    PreGenerated,
-    /// Generated per frame via a field descriptor
-    Procedural{
-        /// Whether to generate instances in a prepass, as opposed to in the vertex shader
-        prepass: bool
-    }
+    PreGenerated
 }
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
 pub enum CornBackend {

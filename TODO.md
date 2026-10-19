@@ -1,2 +1,5 @@
 - System that sets CornModel components as changed when underlying Corn Model Asset changes
 - Auto Compute and add AaBb component to corn fields computed using Mesh and field descriptor
+- Fix Corn Material Inspector
+- Fix / Rewrite tests and examples
+- 

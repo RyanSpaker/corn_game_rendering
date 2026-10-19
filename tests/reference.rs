@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use corn_game_rendering::{asset::CornLOD, data::CornData, field::*};
+use corn_game_rendering::{CornFieldError, algorithms::{compact_instances, frustum_planes, generate_instances}, asset::CornLOD, data::{CornData, CornIndirect}, field::*, material::CornMaterial, pipeline::CornLayout};
 fn field(columns: u32, rows: u32) -> CornField {
     CornField {
         columns,
@@ -76,7 +76,7 @@ fn validation_and_empty_grids() {
     ] {
         assert_eq!(
             invalid.instance_count(),
-            Err(CornFieldError::InvalidParameters)
+            Err(CornFieldError::InvalidFieldDesc)
         );
     }
 }
@@ -103,9 +103,8 @@ fn transitions_are_resolved_for_the_model() {
 fn exact_cutoffs_and_stable_lod_groups() {
     let input = generate_instances(&field(129, 1), CornLayout::Rectangular).unwrap();
     let material = CornMaterial {
-        lod_distances: vec![10., 40.],
+        lod_distances: vec![10., 40., 1000.0],
         frustum_culling: false,
-        max_distance: 0.,
         ..default()
     };
     let (compacted, draws) = compact_instances(

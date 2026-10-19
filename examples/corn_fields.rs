@@ -27,28 +27,31 @@ fn setup(
     mut configs: ResMut<Assets<CornPipelineConfig>>,
     mut materials: ResMut<Assets<CornMaterial>>,
 ) {
-    let model = support::model(&mut meshes, &mut models);
-    let material = materials.add(CornMaterial {
+    let model = CornModel(support::model(&mut meshes, &mut models));
+    let material = CornMaterialHandle(materials.add(CornMaterial {
         lod_distances: vec![15., 45.],
         debug_lod_colors: true,
         ..default()
-    });
+    }));
     for (layout, x) in [(CornLayout::Rectangular, -70.), (CornLayout::Hexagonal, 5.)] {
-        let mut bundle = CornFieldBundle::new(
-            CornField {
-                columns: 64,
-                rows: 64,
-                ..default()
-            },
-            model.clone(),
-            configs.add(CornPipelineConfig {
-                layout,
-                ..default()
+        commands.spawn((
+            Name::new(format!("{layout:?} field")),
+            Transform::from_translation(Vec3::new(x, 0., -32.)),
+            CornField::Generated(FieldDesc { 
+                half_extents: Vec2::ONE*32., 
+                spacing: match layout {
+                    CornLayout::Hexagonal => FieldSpacing::Hex(1.0), 
+                    CornLayout::Rectangular => FieldSpacing::Rect(Vec2::ONE), 
+                    CornLayout::None => panic!()
+                }, 
+                ..Default::default() 
             }),
+            model.clone(),
             material.clone(),
-        );
-        bundle.transform.translation = Vec3::new(x, 0., -32.);
-        commands.spawn((Name::new(format!("{layout:?} field")), bundle));
+            CornPipeline(configs.add(CornPipelineConfig{
+                layout, generator: CornGenerator::PreGenerated, ..Default::default()
+            }))
+        ));
     }
     commands.spawn((
         Camera3d::default(),
@@ -66,7 +69,12 @@ fn controls(
 ) {
     if keys.just_pressed(KeyCode::KeyC) {
         for (_, config) in configs.iter_mut() {
-            config.backend = if config.backend == CornBackend::Cpu {
+            config.compact_backend = if config.compact_backend == CornBackend::Cpu {
+                CornBackend::Auto
+            } else {
+                CornBackend::Cpu
+            };
+            config.generation_backend = if config.generation_backend == CornBackend::Cpu {
                 CornBackend::Auto
             } else {
                 CornBackend::Cpu
