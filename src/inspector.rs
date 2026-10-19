@@ -8,10 +8,14 @@ use bevy_inspector_egui::{
     reflect_inspector::InspectorUi,
 };
 
-use crate::field::{CornField, CornMaterial};
+use crate::{
+    field::{CornField, FieldSpacing},
+    material::CornMaterial,
+};
 
 pub(crate) fn register(app: &mut App) {
     app.register_type_data::<CornField, InspectorEguiImpl>()
+        .register_type_data::<FieldSpacing, InspectorEguiImpl>()
         .register_type_data::<CornMaterial, InspectorEguiImpl>();
 }
 
@@ -34,24 +38,39 @@ macro_rules! fields {
 impl InspectorPrimitive for CornField {
     fn ui(&mut self, ui: &mut egui::Ui, _: &dyn Any, id: Id, mut env: InspectorUi<'_, '_>) -> bool {
         ui.push_id(id, |ui| {
-            let changed = fields!(
-                self,
-                ui,
-                env,
-                columns,
-                rows,
-                spacing,
-                jitter,
-                scale_range,
-                seed
-            );
-            // u64 also represents the full product when it exceeds the renderer's u32 limit.
-            ui.strong(format!(
-                "Total corn stalks: {}",
-                u64::from(self.columns) * u64::from(self.rows)
-            ));
-            if let Err(error) = self.instance_count() {
-                ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+            let mut generated = matches!(self, CornField::Generated(_));
+            let was_generated = generated;
+            egui::ComboBox::from_id_salt("field_variant")
+                .selected_text(if generated { "Generated" } else { "Manual" })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut generated, false, "Manual");
+                    ui.selectable_value(&mut generated, true, "Generated");
+                });
+            let mut changed = generated != was_generated;
+            if changed {
+                *self = if generated {
+                    CornField::Generated(Default::default())
+                } else {
+                    CornField::default()
+                };
+            }
+            changed |= match self {
+                CornField::Manual(instances) => env.ui_for_reflect(instances, ui),
+                CornField::Generated(description) => env.ui_for_reflect(description, ui),
+            };
+            match self.instance_count() {
+                Ok(count) => {
+                    ui.strong(format!("Total corn stalks: {count}"));
+                    if count > u32::MAX as usize {
+                        ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            "Corn Field contains more instances than can fit in a u32.",
+                        );
+                    }
+                }
+                Err(error) => {
+                    ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+                }
             }
             changed
         })
@@ -65,14 +84,46 @@ impl InspectorPrimitive for CornField {
     }
 }
 
+impl InspectorPrimitive for FieldSpacing {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &dyn Any, id: Id, mut env: InspectorUi<'_, '_>) -> bool {
+        ui.push_id(id, |ui| {
+            let mut hex = matches!(self, FieldSpacing::Hex(_));
+            let was_hex = hex;
+            egui::ComboBox::from_id_salt("spacing_variant")
+                .selected_text(if hex { "Hex" } else { "Rect" })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut hex, true, "Hex");
+                    ui.selectable_value(&mut hex, false, "Rect");
+                });
+            let mut changed = hex != was_hex;
+            if changed {
+                *self = if hex { self.as_hex() } else { self.as_rect() };
+            }
+            changed |= match self {
+                FieldSpacing::Hex(radius) => env.ui_for_reflect(radius, ui),
+                FieldSpacing::Rect(spacing) => env.ui_for_reflect(spacing, ui),
+            };
+            changed
+        })
+        .inner
+    }
+
+    fn ui_readonly(&self, ui: &mut egui::Ui, options: &dyn Any, id: Id, env: InspectorUi<'_, '_>) {
+        ui.add_enabled_ui(false, |ui| {
+            let mut spacing = *self;
+            InspectorPrimitive::ui(&mut spacing, ui, options, id, env);
+        });
+    }
+}
+
 impl InspectorPrimitive for CornMaterial {
     fn ui(&mut self, ui: &mut egui::Ui, _: &dyn Any, id: Id, mut env: InspectorUi<'_, '_>) -> bool {
         ui.push_id(id, |ui| {
-            let mut changed = fields!(self, ui, env, color, max_distance, frustum_culling, debug_lod_colors);
+            let mut changed = fields!(self, ui, env, color, frustum_culling, debug_lod_colors);
             ui.separator();
             ui.label("LOD cutoffs (world units)");
-            changed |= lod_editor(ui, &mut self.lod_distances, self.max_distance);
-            ui.small("For N mesh LODs, only the first N−1 cutoffs are used. Missing cutoffs are generated automatically.");
+            changed |= lod_editor(ui, &mut self.lod_distances);
+            ui.small("For N mesh LODs, the first N cutoffs are used; cutoff N is the maximum render distance. Missing cutoffs are infinite.");
             changed
         }).inner
     }
@@ -127,7 +178,7 @@ fn debug_lod_color(index: usize) -> Color32 {
     Color32::from_rgb(color[0], color[1], color[2])
 }
 
-fn lod_editor(ui: &mut egui::Ui, distances: &mut Vec<f32>, max_distance: f32) -> bool {
+fn lod_editor(ui: &mut egui::Ui, distances: &mut Vec<f32>) -> bool {
     let before = distances.clone();
     distances.retain(|v| v.is_finite() && *v > 0.0);
     distances.sort_by(f32::total_cmp);
@@ -137,10 +188,7 @@ fn lod_editor(ui: &mut egui::Ui, distances: &mut Vec<f32>, max_distance: f32) ->
     let active_id = ui.id().with("lod_bar_active_cutoff");
     let mut range = ui.data_mut(|data| {
         *data.get_temp_mut_or_insert_with(range_id, || {
-            distances
-                .iter()
-                .copied()
-                .fold(100.0_f32.max(max_distance), f32::max)
+            distances.iter().copied().fold(100.0_f32, f32::max)
         })
     });
     let mut strength = ui.data_mut(|data| *data.get_temp_mut_or(strength_id, 100.0_f32));
@@ -228,7 +276,11 @@ fn lod_editor(ui: &mut egui::Ui, distances: &mut Vec<f32>, max_distance: f32) ->
         painter.rect_filled(
             egui::Rect::from_min_max(pos2(left, bar.top()), pos2(right, bar.bottom())),
             0.0,
-            debug_lod_color(index),
+            if index == distances.len() {
+                Color32::BLACK
+            } else {
+                debug_lod_color(index)
+            },
         );
         left = right;
     }

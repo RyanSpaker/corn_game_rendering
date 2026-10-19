@@ -3,12 +3,16 @@
 pub mod asset;
 pub mod asset_query;
 pub mod data;
-pub mod diagnostics;
+pub mod pipeline;
 pub mod field;
+pub mod material;
+pub mod algorithms;
+mod diagnostics;
 mod inspector;
-mod render;
+// mod render;
 
 use bevy::{asset::embedded_asset, prelude::*, render::diagnostic::RenderDiagnosticsPlugin};
+use thiserror::Error;
 
 /// Add after DefaultPlugins. The model loader is installed if not already present.
 #[derive(Default)]
@@ -25,29 +29,36 @@ impl Plugin for CornRenderingPlugin {
         embedded_asset!(app, "shaders/cull.wgsl");
         embedded_asset!(app, "shaders/scan.wgsl");
         embedded_asset!(app, "shaders/draw.wgsl");
-        app.init_asset::<field::CornPipelineConfig>()
-            .register_asset_reflect::<field::CornPipelineConfig>()
-            .init_asset::<field::CornMaterial>()
-            .register_asset_reflect::<field::CornMaterial>()
+        app.init_asset::<pipeline::CornPipelineConfig>()
+            .register_asset_reflect::<pipeline::CornPipelineConfig>()
+            .init_asset::<material::CornMaterial>()
+            .register_asset_reflect::<material::CornMaterial>()
             .register_type::<field::CornField>()
-            .register_type::<field::CornPipeline>()
-            .register_type::<field::CornMaterialHandle>()
+            .register_type::<pipeline::CornPipeline>()
+            .register_type::<material::CornMaterialHandle>()
             .register_type::<asset::CornModel>()
             .register_type::<diagnostics::CornRenderSettings>()
             .init_resource::<diagnostics::CornRenderSettings>();
         inspector::register(app);
-        render::install(app);
+        // render::install(app);
     }
 }
 
 pub mod prelude {
     pub use crate::{
         CornRenderingPlugin,
-        asset::{CornAsset, CornAssetPlugin, CornLOD, CornModel},
+        asset::{CornAsset, CornLOD, CornModel, DefaultCornModel, CornAssetPlugin},
         diagnostics::CornRenderSettings,
-        field::{
-            CornBackend, CornDrawMode, CornField, CornFieldBundle, CornLayout, CornMaterial,
-            CornMaterialHandle, CornPipeline, CornPipelineConfig,
-        },
+        field::{CornField, FieldDesc, FieldSpacing},
+        pipeline::{CornPipeline, CornPipelineConfig, CornLayout, CornGenerator, CornBackend, CornDrawMode},
+        material::{CornMaterial, CornMaterialHandle},
     };
+}
+
+#[derive(Debug, Error, PartialEq)]
+pub enum CornFieldError {
+    #[error("field instance count overflows u32")]
+    CountOverflow,
+    #[error("Invalid Field Description")]
+    InvalidFieldDesc
 }
