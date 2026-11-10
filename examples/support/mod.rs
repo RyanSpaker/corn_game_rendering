@@ -44,8 +44,9 @@ pub fn model(meshes: &mut Assets<Mesh>, models: &mut Assets<CornAsset>) -> Handl
             lod
         })
         .collect();
+    let model = CornAsset::new(Handle::default(), lod_info, &high);
     models.add(CornAsset {
         mesh: meshes.add(high),
-        lod_info,
+        ..model
     })
 }

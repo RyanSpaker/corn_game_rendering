@@ -1,7 +1,7 @@
 //! Inspector overrides for field geometry and material LOD transitions.
 use std::any::Any;
 
-use bevy::{camera::visibility::VisibilitySystems::CalculateBounds, prelude::*};
+use bevy::prelude::*;
 use bevy_inspector_egui::{
     egui::{self, Color32, DragValue, Id, RichText, Sense, Stroke, pos2, vec2},
     inspector_egui_impls::{InspectorEguiImpl, InspectorPrimitive},
@@ -87,20 +87,36 @@ impl InspectorPrimitive for CornField {
 impl InspectorPrimitive for FieldSpacing {
     fn ui(&mut self, ui: &mut egui::Ui, _: &dyn Any, id: Id, mut env: InspectorUi<'_, '_>) -> bool {
         ui.push_id(id, |ui| {
-            let mut hex = matches!(self, FieldSpacing::Hex(_));
-            let was_hex = hex;
+            let mut variant = match self {
+                FieldSpacing::Auto(_) => 0,
+                FieldSpacing::Hex(_) => 1,
+                FieldSpacing::Rect(_) => 2,
+            };
+            let before = variant;
             egui::ComboBox::from_id_salt("spacing_variant")
-                .selected_text(if hex { "Hex" } else { "Rect" })
+                .selected_text(["Auto", "Hex", "Rect"][variant])
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut hex, true, "Hex");
-                    ui.selectable_value(&mut hex, false, "Rect");
+                    ui.selectable_value(&mut variant, 0, "Auto");
+                    ui.selectable_value(&mut variant, 1, "Hex");
+                    ui.selectable_value(&mut variant, 2, "Rect");
                 });
-            let mut changed = hex != was_hex;
+            let mut changed = variant != before;
             if changed {
-                *self = if hex { self.as_hex() } else { self.as_rect() };
+                *self = match variant {
+                    0 => {
+                        let FieldSpacing::Hex(v) = self.as_hex() else {
+                            unreachable!()
+                        };
+                        FieldSpacing::Auto(v)
+                    }
+                    1 => self.as_hex(),
+                    _ => self.as_rect(),
+                };
             }
             changed |= match self {
-                FieldSpacing::Hex(radius) => env.ui_for_reflect(radius, ui),
+                FieldSpacing::Auto(radius) | FieldSpacing::Hex(radius) => {
+                    env.ui_for_reflect(radius, ui)
+                }
                 FieldSpacing::Rect(spacing) => env.ui_for_reflect(spacing, ui),
             };
             changed
@@ -119,11 +135,11 @@ impl InspectorPrimitive for FieldSpacing {
 impl InspectorPrimitive for CornMaterial {
     fn ui(&mut self, ui: &mut egui::Ui, _: &dyn Any, id: Id, mut env: InspectorUi<'_, '_>) -> bool {
         ui.push_id(id, |ui| {
-            let mut changed = fields!(self, ui, env, color, frustum_culling, debug_lod_colors);
+            let mut changed = fields!(self, ui, env, color, max_distance, frustum_culling, debug_lod_colors);
             ui.separator();
             ui.label("LOD cutoffs (world units)");
-            changed |= lod_editor(ui, &mut self.lod_distances);
-            ui.small("For N mesh LODs, the first N cutoffs are used; cutoff N is the maximum render distance. Missing cutoffs are infinite.");
+            changed |= lod_editor(ui, &mut self.lod_distances, self.max_distance);
+            ui.small("For N mesh LODs, supply at most N−1 transitions. The last LOD extends to max_distance; missing transitions use max_distance.");
             changed
         }).inner
     }
@@ -178,7 +194,7 @@ fn debug_lod_color(index: usize) -> Color32 {
     Color32::from_rgb(color[0], color[1], color[2])
 }
 
-fn lod_editor(ui: &mut egui::Ui, distances: &mut Vec<f32>) -> bool {
+fn lod_editor(ui: &mut egui::Ui, distances: &mut Vec<f32>, max_distance: f32) -> bool {
     let before = distances.clone();
     distances.retain(|v| v.is_finite() && *v > 0.0);
     distances.sort_by(f32::total_cmp);
@@ -276,13 +292,21 @@ fn lod_editor(ui: &mut egui::Ui, distances: &mut Vec<f32>) -> bool {
         painter.rect_filled(
             egui::Rect::from_min_max(pos2(left, bar.top()), pos2(right, bar.bottom())),
             0.0,
-            if index == distances.len() {
-                Color32::BLACK
-            } else {
-                debug_lod_color(index)
-            },
+            debug_lod_color(index),
         );
         left = right;
+    }
+    if max_distance.is_finite() && max_distance > 0. {
+        let x = x_for(max_distance);
+        painter.rect_filled(
+            egui::Rect::from_min_max(pos2(x, bar.top()), bar.right_bottom()),
+            0.,
+            Color32::BLACK,
+        );
+        painter.line_segment(
+            [pos2(x, bar.top()), pos2(x, bar.bottom())],
+            Stroke::new(2_f32, Color32::WHITE),
+        );
     }
     for (index, distance) in distances.iter().enumerate() {
         let x = x_for(*distance);

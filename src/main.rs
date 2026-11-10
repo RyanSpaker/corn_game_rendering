@@ -72,7 +72,8 @@ fn setup(
             lod_distances: vec![5.0, 10.0, 20.0, 100.0, 500.0],
             max_distance: 1000.0,
             frustum_culling: true,
-            debug_lod_colors: true
+            debug_lod_colors: true,
+            wireframe: false
         })),
         DefaultCornModel
     ));

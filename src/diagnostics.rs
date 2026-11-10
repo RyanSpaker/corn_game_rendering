@@ -18,3 +18,10 @@ impl Default for CornRenderSettings {
         }
     }
 }
+
+pub fn install(app: &mut App){
+    app
+        .register_type::<CornRenderSettings>()
+        .init_resource::<CornRenderSettings>();
+}
+

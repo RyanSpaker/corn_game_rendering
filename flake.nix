@@ -30,6 +30,7 @@
       llvmPackages.bintools
 
       rustpkgs
+      rust-analyzer
       wgsl-analyzer
       mold
       sccache
