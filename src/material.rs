@@ -30,6 +30,8 @@ pub struct CornMaterial {
     pub frustum_culling: bool,
     /// Visually distinct LOD groups
     pub debug_lod_colors: bool,
+    /// Visually distinct instance index
+    pub debug_instance_colors: bool,
     /// Debug Wireframe view
     pub wireframe: bool,
 }
@@ -41,7 +43,8 @@ impl Default for CornMaterial {
             max_distance: f32::INFINITY,
             frustum_culling: true,
             debug_lod_colors: false,
-            wireframe: false
+            wireframe: false,
+            debug_instance_colors: false
         }
     }
 }
@@ -65,6 +68,7 @@ pub struct PreparedCornMaterial{
     pub cutoff_count: usize,
     pub frustum_culling: bool,
     pub debug_lod_colors: bool,
+    pub debug_instance_colors: bool,
     pub wireframe: bool
 }
 impl RenderAsset for PreparedCornMaterial{
@@ -99,7 +103,8 @@ impl RenderAsset for PreparedCornMaterial{
             color, 
             frustum_culling, 
             debug_lod_colors, 
-            wireframe 
+            wireframe ,
+            debug_instance_colors
         } = source_asset;
         lod_distances.sort_by(f32::total_cmp);
         lod_distances.push(max_distance);
@@ -140,7 +145,8 @@ impl RenderAsset for PreparedCornMaterial{
             frustum_culling,
             debug_lod_colors,
             wireframe,
-            cutoff_count
+            cutoff_count,
+            debug_instance_colors
         })
     }
 

@@ -42,6 +42,7 @@ pub(crate) struct SystemFeatures{
     compute_shaders: bool,
     indirect_execution: bool,
     indirect_first_instance: bool,
+    multi_draw: bool,
     max_storage_buffers_per_shader_stage: u32,
     max_compute_workgroup_size_x: u32,
     max_compute_invocations_per_workgroup: u32,
@@ -56,6 +57,9 @@ impl SystemFeatures{
             compute_shaders: adapter_flags.contains(DownlevelFlags::COMPUTE_SHADERS),
             indirect_execution: adapter_flags.contains(DownlevelFlags::INDIRECT_EXECUTION),
             indirect_first_instance: device_flags.contains(WgpuFeatures::INDIRECT_FIRST_INSTANCE),
+            // Lavapipe/llvmpipe can drop later LODs in large multi-draws even
+            // though individual indirect draws of the same buffers succeed.
+            multi_draw: !adapter.get_info().name.to_ascii_lowercase().contains("llvmpipe"),
             max_storage_buffers_per_shader_stage: limits.max_storage_buffers_per_shader_stage,
             max_compute_workgroup_size_x: limits.max_compute_workgroup_size_x,
             max_compute_invocations_per_workgroup: limits.max_compute_invocations_per_workgroup,
@@ -64,6 +68,9 @@ impl SystemFeatures{
     }
     pub fn is_supported<'a>(&self, mut requirements: impl Iterator<Item=&'a Requirement>) -> bool{
         requirements.all(|req| req.is_supported(self))
+    }
+    pub fn supports_multi_draw(&self) -> bool {
+        self.multi_draw
     }
 }
 impl FromWorld for SystemFeatures {

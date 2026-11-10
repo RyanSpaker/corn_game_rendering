@@ -133,6 +133,7 @@ pub struct DrawKey {
     pub debug: bool,
     pub wireframe: bool,
     pub vertex_generation: bool,
+    pub instance_debug: bool
 }
 
 #[derive(Resource)]
@@ -239,6 +240,7 @@ impl SpecializedMeshPipeline for CornPipelineCache {
         let defs = vec![
             bevy::shader::ShaderDefVal::Bool("DEBUG_LOD_COLORS".into(), key.debug),
             bevy::shader::ShaderDefVal::Bool("VERTEX_GENERATION".into(), key.vertex_generation),
+            bevy::shader::ShaderDefVal::Bool("DEBUG_INSTANCE_COLORS".into(), key.instance_debug),
         ];
         let instances = VertexBufferLayout {
             array_stride: crate::data::CornData::BYTES,

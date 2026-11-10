@@ -135,7 +135,7 @@ impl InspectorPrimitive for FieldSpacing {
 impl InspectorPrimitive for CornMaterial {
     fn ui(&mut self, ui: &mut egui::Ui, _: &dyn Any, id: Id, mut env: InspectorUi<'_, '_>) -> bool {
         ui.push_id(id, |ui| {
-            let mut changed = fields!(self, ui, env, color, max_distance, frustum_culling, debug_lod_colors);
+            let mut changed = fields!(self, ui, env, color, max_distance, frustum_culling, debug_lod_colors, debug_instance_colors);
             ui.separator();
             ui.label("LOD cutoffs (world units)");
             changed |= lod_editor(ui, &mut self.lod_distances, self.max_distance);

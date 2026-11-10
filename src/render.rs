@@ -231,6 +231,7 @@ fn queue_corn_fields(
     device: Res<RenderDevice>,
 ) {
     let mut alive: HashSet<_> = HashSet::default();
+    let draw_function = draw_functions.read().id::<DrawCorn>();
     for (view, visible, msaa, target) in &views {
         alive.insert(view.retained_view_entity);
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
@@ -240,7 +241,13 @@ fn queue_corn_fields(
             continue;
         };
         for &entity in dirty.iter_to_dequeue(view.retained_view_entity, visible) {
-            phase.remove(entity);
+            // DirtySpecializations includes changes from every visibility class.
+            // Only remove entries owned by this renderer from the shared phase.
+            if phase.non_mesh_items.iter().any(|((key, _), bin)| {
+                key.draw_function == draw_function && bin.entities.contains_key(&entity)
+            }) {
+                phase.remove(entity);
+            }
         }
         let pending = pending.prepare_for_new_frame(view.retained_view_entity);
         for (&entity, &main) in
@@ -292,6 +299,7 @@ fn queue_corn_fields(
                 msaa_samples: msaa.samples(),
                 target_format: target.main_texture_format(),
                 debug: material.debug_lod_colors,
+                instance_debug: material.debug_instance_colors,
                 wireframe: material.wireframe
                     && device
                         .features()
@@ -305,7 +313,7 @@ fn queue_corn_fields(
                 Ok(pipeline) => phase.add(
                     Opaque3dBatchSetKey {
                         pipeline,
-                        draw_function: draw_functions.read().id::<DrawCorn>(),
+                        draw_function,
                         material_bind_group_index: None,
                         slabs,
                         lightmap_slab: None,
@@ -375,10 +383,12 @@ fn resolve(
         async_generation: config.generation_backend == CornBackend::CpuAsync,
         gpu_compaction,
         async_compaction: config.compact_backend == CornBackend::CpuAsync,
-        // wgpu emulates fixed-count multi-draw where needed.
+        // Keep GPU compaction when an adapter needs individual indirect draws.
         draw_mode: if !gpu_compaction {
             CornDrawMode::Direct
-        } else if config.draw_mode == CornDrawMode::IndividualIndirect {
+        } else if config.draw_mode == CornDrawMode::IndividualIndirect
+            || !features.supports_multi_draw()
+        {
             CornDrawMode::IndividualIndirect
         } else {
             CornDrawMode::MultiDraw
@@ -1231,7 +1241,11 @@ pub fn install(app: &mut App) {
     .add_systems(
         Render,
         (
-            queue_corn_fields.in_set(RenderSystems::QueueMeshes),
+            // PBR dequeues all changed renderables, including corn. Requeue corn
+            // afterwards so it cannot erase our retained entries for the frame.
+            queue_corn_fields
+                .in_set(RenderSystems::QueueMeshes)
+                .after(bevy::pbr::queue_material_meshes),
             (prepare_fields, prepare_view_fields, prepare_uniforms)
                 .chain()
                 .in_set(RenderSystems::PrepareResources)

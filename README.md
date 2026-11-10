@@ -83,6 +83,8 @@ are retained `Opaque3d` phase items alongside Bevy PBR meshes. Queueing reads
 `DirtySpecializations` and Bevy's visibility change lists. Assets still loading
 are retried with a corn-specific `PendingQueues`; `InvalidAssets` prevents
 invalid materials and pipeline configurations from being retried indefinitely.
+Corn queues after PBR and removes only its own entries from the shared phase,
+so asset and camera changes cannot discard another renderer's retained draws.
 
 `CornMeshUniforms` owns a corn-specific `GpuArrayBuffer<MeshUniform>`. Each field
 gets an array index, with dynamic offsets on devices requiring uniform arrays.
@@ -104,6 +106,8 @@ then votes, scans, finalizes indirect arguments, and compacts each camera's
 stream. `PreGenerated` retains its generated source; `Procedural` runs generation
 for each frame. Hexagonal `Procedural { prepass: false }` also evaluates the
 instance transform in the vertex shader; culling still requires a source stream.
+On llvmpipe, multi-draw requests fall back to individual indirect draws because
+large later LODs can disappear in multi-draw; GPU generation and compaction remain enabled.
 
 The two-level prefix hierarchy supports up to **256³ = 16,777,216 instances**.
 A 128-thread workgroup processes 256 instances using a Blelloch scan. Two more
@@ -143,6 +147,10 @@ cooperative yielding, shader layouts, and WESL compilation/Naga validation.
 Headless tests compare GPU source data, indirect arguments, stable compaction,
 and rendered pixels against CPU results, including runtime backend changes,
 multiple cameras, invalid-asset recovery, resource cleanup, and scan boundaries.
+Regressions also cover PBR/corn phase ownership, known frustum selections, every
+loaded GLTF LOD, and the main program's 3.2-million-instance scene. The main-scene
+test caps raster distance at 48 meters to keep software Vulkan practical while
+checking the complete source buffer and compaction hierarchy.
 
 Enable `CornRenderSettings.performance_logging` for compute-pass diagnostics;
 `CornDiagnosticsPlugin` displays them. Disable dynamic linking for portable

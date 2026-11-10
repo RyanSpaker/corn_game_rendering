@@ -58,7 +58,7 @@ fn setup(
     commands.spawn((
         CornField::Generated(FieldDesc{
             half_extents: Vec2::ONE*500.0,
-            spacing: FieldSpacing::Hex(0.6),
+            spacing: FieldSpacing::Hex(1.0),
             ..default()
         }),
         CornPipeline(configs.add(CornPipelineConfig{
@@ -72,7 +72,8 @@ fn setup(
             lod_distances: vec![5.0, 10.0, 20.0, 100.0, 500.0],
             max_distance: 1000.0,
             frustum_culling: true,
-            debug_lod_colors: true,
+            debug_lod_colors: false,
+            debug_instance_colors: false,
             wireframe: false
         })),
         DefaultCornModel

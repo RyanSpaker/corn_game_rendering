@@ -39,6 +39,9 @@ use bevy::{
 };
 
 fn app() -> App {
+    configured_app(false, true)
+}
+fn configured_app(default_model: bool, synchronous_pipeline_compilation: bool) -> App {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -47,7 +50,7 @@ fn app() -> App {
                 ..default()
             })
             .set(RenderPlugin {
-                synchronous_pipeline_compilation: true,
+                synchronous_pipeline_compilation,
                 ..default()
             })
             .disable::<WinitPlugin>()
@@ -55,8 +58,11 @@ fn app() -> App {
             .disable::<bevy::audio::AudioPlugin>()
             .disable::<bevy::gilrs::GilrsPlugin>()
             .disable::<PipelinedRenderingPlugin>(),
-    )
-    .add_plugins(CornRenderingPlugin);
+    );
+    if default_model {
+        app.add_plugins(CornAssetPlugin::with_default_model("corn.glb"));
+    }
+    app.add_plugins(CornRenderingPlugin);
     while app.plugins_state() != bevy::app::PluginsState::Ready {
         bevy::tasks::tick_global_task_pools_on_main_thread();
     }
@@ -113,6 +119,18 @@ fn cameras(app: &mut App) -> Vec<Entity> {
         .collect()
 }
 fn verify_pixels(app: &App, camera: Entity) {
+    let bytes = read_pixels(app, camera);
+    assert!(
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| u16::from(pixel[1]) > u16::from(pixel[0]) + 10
+                && u16::from(pixel[1]) > u16::from(pixel[2]) + 10),
+        "camera must render green corn pixels"
+    );
+}
+fn read_pixels(app: &App, camera: Entity) -> Vec<u8> {
     let RenderTarget::Image(handle) = app.world().get::<RenderTarget>(camera).unwrap() else {
         panic!("expected image camera");
     };
@@ -153,22 +171,13 @@ fn verify_pixels(app: &App, camera: Entity) {
     });
     device.poll(PollType::wait_indefinitely()).unwrap();
     rx.recv().unwrap().unwrap();
-    let bytes = target.slice(..).get_mapped_range();
-    assert!(
-        bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .any(|pixel| u16::from(pixel[1]) > u16::from(pixel[0]) + 10
-                && u16::from(pixel[1]) > u16::from(pixel[2]) + 10),
-        "camera must render green corn pixels"
-    );
-    drop(bytes);
+    let bytes = target.slice(..).get_mapped_range().to_vec();
     target.unmap();
+    bytes
 }
 
 fn wait_ready(app: &mut App, field: Entity, views: usize) {
-    for _ in 0..500 {
+    for frame in 0..500 {
         app.update();
         let entity = app.world().get::<RenderEntity>(field).unwrap().id();
         let world = app.sub_app(RenderApp).world();
@@ -177,7 +186,9 @@ fn wait_ready(app: &mut App, field: Entity, views: usize) {
             .iter()
             .filter(|((_, owner), _)| *owner == entity)
             .collect();
-        if states.len() == views && states.iter().all(|(_, state)| state.ready) {
+        // Asset events and extraction can take multiple frames. An already-ready
+        // state from before a mutation must not satisfy the next verification.
+        if frame >= 4 && states.len() == views && states.iter().all(|(_, state)| state.ready) {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
@@ -260,6 +271,7 @@ fn verify(app: &App, entity: Entity) {
     let source = bevy::tasks::block_on(generate_instances(&field.field, config.layout)).unwrap();
     let bytes = read(app, allocator.get_buffer(&stored.source).unwrap());
     let actual: &[CornData] = bytemuck::cast_slice(&bytes);
+    assert_eq!(actual.len(), source.len(), "entire source buffer generated");
     for (actual, expected) in actual.iter().zip(&source) {
         assert_eq!(
             (actual.uuid, actual.enabled),
@@ -278,11 +290,13 @@ fn verify(app: &App, entity: Entity) {
     let mesh_allocator = world.resource::<MeshAllocator>();
     let vertex = mesh_allocator.mesh_vertex_slice(&model.mesh).unwrap();
     let index = mesh_allocator.mesh_index_slice(&model.mesh).unwrap();
-    for ((camera, owner), state) in world
+    let states: Vec<_> = world
         .resource::<CornViewFields>()
         .iter()
         .filter(|((_, owner), _)| *owner == entity)
-    {
+        .collect();
+    assert!(!states.is_empty(), "verification requires a prepared view");
+    for ((camera, owner), state) in states {
         assert_eq!(*owner, entity);
         assert!(state.ready);
         let view = world.get::<ExtractedView>(*camera).unwrap();
@@ -306,6 +320,17 @@ fn verify(app: &App, entity: Entity) {
         assert_eq!(bytemuck::cast_slice::<u8, CornIndirect>(&bytes), draws);
         let bytes = read(app, allocator.get_buffer(&state.output).unwrap());
         let actual: &[CornData] = bytemuck::cast_slice(&bytes);
+        for (actual, expected) in actual.iter().zip(&expected) {
+            assert!(
+                (actual.offset - expected.offset).length() < 1e-3,
+                "compacted position {}: {:?} != {:?}",
+                actual.uuid,
+                actual.offset,
+                expected.offset
+            );
+            assert!((actual.rotation - expected.rotation).length() < 1e-4);
+            assert!((actual.scale - expected.scale).abs() < 1e-5);
+        }
         assert_eq!(
             actual[..expected.len()]
                 .iter()
@@ -617,4 +642,435 @@ fn delayed_material_manual_resize_and_camera_removal() {
             .resource::<CornViewFields>()
             .is_empty()
     );
+}
+
+// Exercise the actual demo setup, including delayed GLTF loading, ordinary PBR
+// meshes, default MSAA, and asynchronous pipeline compilation.
+#[allow(dead_code)]
+mod main_program {
+    include!("../src/main.rs");
+
+    pub fn install_scene(app: &mut App) {
+        app.add_systems(Startup, setup);
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn main_program_large_field_stays_visible() {
+    use bevy::{
+        camera::primitives::Aabb,
+        core_pipeline::core_3d::Opaque3d,
+        render::{render_phase::ViewBinnedRenderPhases, view::RenderVisibleEntities},
+    };
+    let mut app = configured_app(true, false);
+    main_program::install_scene(&mut app);
+    app.update();
+    let field = app
+        .world_mut()
+        .query_filtered::<Entity, With<CornField>>()
+        .single(app.world())
+        .unwrap();
+    let camera = app
+        .world_mut()
+        .query_filtered::<Entity, With<Camera3d>>()
+        .single(app.world())
+        .unwrap();
+    let mut image = Image::new_target_texture(64, 64, TextureFormat::Rgba8UnormSrgb, None);
+    image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    let target = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+    app.world_mut()
+        .entity_mut(camera)
+        .insert(RenderTarget::Image(target.into()));
+    let material = app
+        .world()
+        .get::<CornMaterialHandle>(field)
+        .unwrap()
+        .0
+        .clone();
+    {
+        let mut assets = app.world_mut().resource_mut::<Assets<CornMaterial>>();
+        let mut material = assets.get_mut(&material).unwrap();
+        material.color = LinearRgba::new(1., 0., 1., 1.);
+        // Keep all 3.2 million generated instances and the full scan hierarchy,
+        // but bound raster work so this test is practical on software Vulkan.
+        material.max_distance = 48.;
+        material.frustum_culling = true;
+    }
+    wait_ready(&mut app, field, 1);
+    for frame in 0..8 {
+        app.update();
+        let render = app.world().get::<RenderEntity>(field).unwrap().id();
+        let world = app.sub_app(RenderApp).world();
+        let extracted = world
+            .get::<ExtractedCornField>(render)
+            .expect("field extracted");
+        let stored = world
+            .get::<StoredCornField>(render)
+            .expect("field prepared");
+        assert!(stored.count > 1_000_000);
+        let bounds = app.world().get::<Aabb>(field).expect("field bounds");
+        assert!(bounds.half_extents.x >= 500.);
+        let render_camera = app.world().get::<RenderEntity>(camera).unwrap().id();
+        let visible = world.get::<RenderVisibleEntities>(render_camera).unwrap();
+        assert!(
+            visible
+                .get::<CornField>()
+                .unwrap()
+                .iter_visible()
+                .any(|(&e, _)| e == render),
+            "frame {frame}: field CPU-visible"
+        );
+        let view = world.get::<ExtractedView>(render_camera).unwrap();
+        let phase = world
+            .resource::<ViewBinnedRenderPhases<Opaque3d>>()
+            .get(&view.retained_view_entity)
+            .unwrap();
+        assert!(
+            phase.non_mesh_items.values().any(|bin| bin
+                .entities
+                .contains_key(&bevy::render::sync_world::MainEntity::from(field))),
+            "frame {frame}: field queued"
+        );
+        let state = world
+            .resource::<CornViewFields>()
+            .get(&(render_camera, render))
+            .expect("view prepared");
+        assert!(state.ready, "frame {frame}: compute ready");
+        let allocator = world.resource::<CornResourceAllocator>();
+        let bytes = read(&app, allocator.get_buffer(&state.indirect).unwrap());
+        let draws: &[CornIndirect] = bytemuck::cast_slice(&bytes);
+        let total: u32 = draws.iter().map(|d| d.instance_count).sum();
+        assert!(
+            total > 0,
+            "frame {frame}: culling produced no instances; radius {}",
+            extracted.radius
+        );
+    }
+    verify(&app, field);
+    let pixels = read_pixels(&app, camera);
+    assert!(
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[0] > 150 && p[1] < 100 && p[2] > 150),
+        "main scene must contain magenta corn pixels"
+    );
+    for (position, culling) in [
+        (Vec3::new(-5., 5., 5.), true),
+        (Vec3::new(0., 25.125, 24.75), true),
+        (Vec3::new(0., 25.125, 24.75), false),
+        (Vec3::new(-5., 5., 5.), true),
+    ] {
+        *app.world_mut().get_mut::<Transform>(camera).unwrap() =
+            Transform::from_translation(position).looking_at(Vec3::ZERO, Vec3::Y);
+        app.world_mut()
+            .resource_mut::<Assets<CornMaterial>>()
+            .get_mut(&material)
+            .unwrap()
+            .frustum_culling = culling;
+        for _ in 0..6 {
+            app.update();
+        }
+        let render = app.world().get::<RenderEntity>(field).unwrap().id();
+        let render_camera = app.world().get::<RenderEntity>(camera).unwrap().id();
+        let world = app.sub_app(RenderApp).world();
+        let view = world.get::<ExtractedView>(render_camera).unwrap();
+        let phase = world
+            .resource::<ViewBinnedRenderPhases<Opaque3d>>()
+            .get(&view.retained_view_entity)
+            .unwrap();
+        assert!(
+            phase.non_mesh_items.values().any(|bin| bin
+                .entities
+                .contains_key(&bevy::render::sync_world::MainEntity::from(field))),
+            "corn stays queued after camera/material change at {position}, culling {culling}"
+        );
+        assert!(
+            world
+                .resource::<CornViewFields>()
+                .contains_key(&(render_camera, render)),
+            "corn view survives camera/material changes"
+        );
+        let state = world
+            .resource::<CornViewFields>()
+            .get(&(render_camera, render))
+            .unwrap();
+        let bytes = read(
+            &app,
+            world
+                .resource::<CornResourceAllocator>()
+                .get_buffer(&state.indirect)
+                .unwrap(),
+        );
+        let draws: &[CornIndirect] = bytemuck::cast_slice(&bytes);
+        assert!(
+            draws.iter().any(|draw| draw.instance_count > 0),
+            "nonempty cull at {position}"
+        );
+        verify(&app, field);
+        let pixels = read_pixels(&app, camera);
+        let contrast = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| (i16::from(p[0]) - i16::from(p[1])).min(i16::from(p[2]) - i16::from(p[1])))
+            .max()
+            .unwrap();
+        assert!(
+            contrast > 10,
+            "corn pixels at {position} with culling {culling}, contrast {contrast}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn retained_queue_preserves_corn_and_pbr_meshes() {
+    use bevy::{
+        core_pipeline::core_3d::Opaque3d,
+        render::{
+            batching::NoAutomaticBatching, render_phase::ViewBinnedRenderPhases,
+            sync_world::MainEntity,
+        },
+    };
+    let mut app = app();
+    let camera = cameras(&mut app)[0];
+    let (field, _, material, _) = spawn_field(&mut app);
+    let mesh = app
+        .world_mut()
+        .resource_mut::<Assets<Mesh>>()
+        .add(Cuboid::default());
+    let pbr_material = app
+        .world_mut()
+        .resource_mut::<Assets<StandardMaterial>>()
+        .add(StandardMaterial::default());
+    let cube = app
+        .world_mut()
+        .spawn((
+            Mesh3d(mesh),
+            MeshMaterial3d(pbr_material.clone()),
+            NoAutomaticBatching,
+            Transform::from_xyz(0., 2., 0.),
+        ))
+        .id();
+    wait_ready(&mut app, field, 2);
+    for frame in 0..12 {
+        // Simultaneous changes exercise both directions of phase ownership.
+        app.world_mut()
+            .resource_mut::<Assets<CornMaterial>>()
+            .get_mut(&material)
+            .unwrap()
+            .frustum_culling = frame % 2 == 0;
+        app.world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .get_mut(&pbr_material)
+            .unwrap()
+            .base_color = Color::srgb(frame as f32 / 12., 0., 0.);
+        for _ in 0..4 {
+            app.update();
+        }
+        let render_camera = app.world().get::<RenderEntity>(camera).unwrap().id();
+        let world = app.sub_app(RenderApp).world();
+        let view = world.get::<ExtractedView>(render_camera).unwrap();
+        let phase = world
+            .resource::<ViewBinnedRenderPhases<Opaque3d>>()
+            .get(&view.retained_view_entity)
+            .unwrap();
+        assert!(
+            phase
+                .non_mesh_items
+                .values()
+                .any(|bin| bin.entities.contains_key(&MainEntity::from(field))),
+            "frame {frame}: corn retained after edits"
+        );
+        assert!(
+            phase
+                .unbatchable_meshes
+                .values()
+                .any(|bin| bin.entities.contains_key(&MainEntity::from(cube))),
+            "frame {frame}: PBR retained after edits"
+        );
+        verify(&app, field);
+        verify_pixels(&app, camera);
+    }
+    app.world_mut().entity_mut(field).insert(Visibility::Hidden);
+    for _ in 0..4 {
+        app.update();
+    }
+    assert!(
+        app.sub_app(RenderApp)
+            .world()
+            .resource::<CornViewFields>()
+            .is_empty()
+    );
+    app.world_mut()
+        .entity_mut(field)
+        .insert(Visibility::Visible);
+    wait_ready(&mut app, field, 2);
+    verify(&app, field);
+    verify_pixels(&app, camera);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn frustum_culling_selects_known_instances_after_camera_moves() {
+    let mut app = app();
+    let cameras = cameras(&mut app);
+    app.world_mut().despawn(cameras[1]);
+    let camera = cameras[0];
+    let (field, pipeline, material, _) = spawn_field(&mut app);
+    app.world_mut()
+        .resource_mut::<Assets<CornPipelineConfig>>()
+        .get_mut(&pipeline)
+        .unwrap()
+        .layout = CornLayout::None;
+    let positions = [
+        Vec3::ZERO,
+        Vec3::Z * 20.,
+        Vec3::X * 100.,
+        Vec3::NEG_Z * 100.,
+        Vec3::ZERO,
+    ];
+    app.world_mut().entity_mut(field).insert(CornField::Manual(
+        positions
+            .into_iter()
+            .enumerate()
+            .map(|(id, offset)| CornData {
+                offset,
+                scale: 1.,
+                rotation: Vec2::Y,
+                uuid: id as u32,
+                enabled: u32::from(id != 4),
+            })
+            .collect(),
+    ));
+    {
+        let mut assets = app.world_mut().resource_mut::<Assets<CornMaterial>>();
+        let mut material = assets.get_mut(&material).unwrap();
+        material.frustum_culling = true;
+        material.max_distance = 50.;
+    }
+    for (target, culling, expected) in [
+        (Vec3::ZERO, true, vec![0]),
+        (Vec3::Z * 20., true, vec![1]),
+        (Vec3::Z * 20., false, vec![0, 1]),
+        (Vec3::ZERO, true, vec![0]),
+    ] {
+        *app.world_mut().get_mut::<Transform>(camera).unwrap() =
+            Transform::from_xyz(0., 0., 10.).looking_at(target, Vec3::Y);
+        app.world_mut()
+            .resource_mut::<Assets<CornMaterial>>()
+            .get_mut(&material)
+            .unwrap()
+            .frustum_culling = culling;
+        wait_ready(&mut app, field, 1);
+        verify(&app, field);
+        let render = app.world().get::<RenderEntity>(field).unwrap().id();
+        let world = app.sub_app(RenderApp).world();
+        let state = world
+            .resource::<CornViewFields>()
+            .iter()
+            .find(|((_, owner), _)| *owner == render)
+            .unwrap()
+            .1;
+        let allocator = world.resource::<CornResourceAllocator>();
+        let bytes = read(&app, allocator.get_buffer(&state.indirect).unwrap());
+        let draws: &[CornIndirect] = bytemuck::cast_slice(&bytes);
+        let count: usize = draws.iter().map(|draw| draw.instance_count as usize).sum();
+        let bytes = read(&app, allocator.get_buffer(&state.output).unwrap());
+        let instances: &[CornData] = bytemuck::cast_slice(&bytes);
+        assert_eq!(
+            instances[..count]
+                .iter()
+                .map(|instance| instance.uuid)
+                .collect::<Vec<_>>(),
+            expected
+        );
+        verify_pixels(&app, camera);
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn loaded_model_renders_each_lod() {
+    let mut app = app();
+    let cameras = cameras(&mut app);
+    app.world_mut().despawn(cameras[1]);
+    let camera = cameras[0];
+    *app.world_mut().get_mut::<Transform>(camera).unwrap() =
+        Transform::from_xyz(0., 1., 5.).looking_at(Vec3::Y, Vec3::Y);
+    let (field, pipeline, material, _) = spawn_field(&mut app);
+    let model: Handle<CornAsset> = app.world().resource::<AssetServer>().load("corn.glb");
+    app.world_mut().entity_mut(field).insert((
+        CornModel(model.clone()),
+        CornField::Manual(vec![CornData {
+            scale: 1.,
+            rotation: Vec2::Y,
+            enabled: 1,
+            ..default()
+        }]),
+    ));
+    app.world_mut()
+        .resource_mut::<Assets<CornPipelineConfig>>()
+        .get_mut(&pipeline)
+        .unwrap()
+        .layout = CornLayout::None;
+    wait_ready(&mut app, field, 1);
+    let lod_count = app
+        .world()
+        .resource::<Assets<CornAsset>>()
+        .get(&model)
+        .unwrap()
+        .lod_info
+        .len();
+    for lod in 0..lod_count {
+        app.world_mut()
+            .resource_mut::<Assets<CornMaterial>>()
+            .get_mut(&material)
+            .unwrap()
+            .lod_distances = (0..lod_count - 1)
+            .map(|i| if i < lod { 0. } else { f32::INFINITY })
+            .collect();
+        wait_ready(&mut app, field, 1);
+        verify(&app, field);
+        verify_pixels(&app, camera);
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn indirect_draws_render_large_late_lods() {
+    let mut app = app();
+    let cameras = cameras(&mut app);
+    app.world_mut().despawn(cameras[1]);
+    let camera = cameras[0];
+    let (field, pipeline, material, _) = spawn_field(&mut app);
+    app.world_mut()
+        .resource_mut::<Assets<CornPipelineConfig>>()
+        .get_mut(&pipeline)
+        .unwrap()
+        .layout = CornLayout::None;
+    app.world_mut()
+        .resource_mut::<Assets<CornMaterial>>()
+        .get_mut(&material)
+        .unwrap()
+        .lod_distances = vec![0., 0.];
+    for count in [65_535, 65_536, 65_537, 213_403] {
+        app.world_mut().entity_mut(field).insert(CornField::Manual(
+            (0..count)
+                .map(|uuid| CornData {
+                    scale: 1.,
+                    rotation: Vec2::Y,
+                    enabled: 1,
+                    uuid,
+                    ..default()
+                })
+                .collect(),
+        ));
+        wait_ready(&mut app, field, 1);
+        verify(&app, field);
+        verify_pixels(&app, camera);
+    }
 }

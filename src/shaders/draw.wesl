@@ -1,13 +1,12 @@
 // Mesh, View and ColorGrading are supplied verbatim from Bevy's shader assets.
 // The uniform-array declaration is supplied from GpuArrayBuffer::batch_size.
 struct Material { color: vec4<f32> }
-@if(VERTEX_GENERATION) {
-    struct Generation {
-        dimensions: vec4<u32>, 
-        spacing_jitter: vec4<f32>, 
-        scale_range: vec4<f32>, 
-        origin: vec4<f32>,
-    }
+@if(VERTEX_GENERATION)
+struct Generation {
+    dimensions: vec4<u32>,
+    spacing_jitter: vec4<f32>,
+    scale_range: vec4<f32>,
+    origin: vec4<f32>,
 }
 struct Field { 
     mesh_index: vec4<u32>, 
@@ -18,6 +17,7 @@ struct Field {
 @group(1) @binding(1) var<uniform> field: Field;
 @group(2) @binding(0) var<uniform> material: Material;
 struct Vertex {
+    @builtin(instance_index) instance: u32,
     @location(0) position: vec3<f32>,
     @location(1) offset: vec3<f32>,
     @location(2) scale: f32,
@@ -28,12 +28,18 @@ struct Vertex {
 struct Output {
     @builtin(position) position: vec4<f32>,
     @location(0) @interpolate(flat) lod: u32,
+    @location(1) @interpolate(flat) instance: u32,
 }
 fn hash(value: u32) -> u32 {
     var x = value; x ^= x >> 16u; x *= 0x7feb352du;
     x ^= x >> 15u; x *= 0x846ca68bu; return x ^ (x >> 16u);
 }
 fn random(value: u32) -> f32 { return f32(hash(value) & 0x00ffffffu) / 16777216.0; }
+fn hsv_to_rgb(c: vec3<f32>) -> vec3<f32> {
+    let K = vec4<f32>(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+    let p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+    return c.z * mix(K.xxx, clamp(p - K.xxx, vec3<f32>(0.0), vec3<f32>(1.0)), c.y);
+}
 @vertex
 fn vertex(input: Vertex) -> Output {
     var offset = input.offset;
@@ -63,6 +69,7 @@ fn vertex(input: Vertex) -> Output {
     var output: Output;
     output.position = view.clip_from_world * world;
     output.lod = input.enabled;
+    output.instance = input.instance;
     return output;
 }
 @fragment
@@ -71,5 +78,11 @@ fn fragment(input: Output) -> @location(0) vec4<f32> {
         let colors = array<vec3<f32>, 6>(vec3<f32>(0.1, 0.8, 0.2), vec3<f32>(0.2, 0.4, 1.0), vec3<f32>(1.0, 0.8, 0.1), vec3<f32>(1.0, 0.3, 0.1), vec3<f32>(0.7, 0.1, 0.9), vec3<f32>(0.1, 0.9, 0.9));
         return vec4<f32>(colors[input.lod % 6u], material.color.a);
     }
-    @if(!DEBUG_LOD_COLORS) { return material.color; }
+    @if(!DEBUG_LOD_COLORS && DEBUG_INSTANCE_COLORS) { 
+        let hue = f32(input.instance%10000)/10000.0;
+        return vec4<f32>(hsv_to_rgb(vec3<f32>(hue, 1.0, 1.0)), 1.0);
+    }
+    @if(!DEBUG_LOD_COLORS && !DEBUG_INSTANCE_COLORS){
+        return material.color; 
+    }
 }
