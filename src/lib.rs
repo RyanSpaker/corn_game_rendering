@@ -16,8 +16,7 @@ pub mod pipeline;
 pub mod validation;
 pub mod extract;
 pub mod resource_allocator;
-//#[doc(hidden)]
-//pub mod render;
+pub mod render;
 
 use bevy::{asset::embedded_asset, prelude::*, render::diagnostic::RenderDiagnosticsPlugin };
 use thiserror::Error;
@@ -34,10 +33,10 @@ impl Plugin for CornRenderingPlugin {
         if !app.is_plugin_added::<RenderDiagnosticsPlugin>() {
             app.add_plugins(RenderDiagnosticsPlugin);
         }
-        embedded_asset!(app, "shaders/generate.wgsl");
-        embedded_asset!(app, "shaders/cull.wgsl");
-        embedded_asset!(app, "shaders/scan.wgsl");
-        embedded_asset!(app, "shaders/draw.wgsl");
+        embedded_asset!(app, "shaders/generate.wesl");
+        embedded_asset!(app, "shaders/cull.wesl");
+        embedded_asset!(app, "shaders/scan.wesl");
+        embedded_asset!(app, "shaders/draw.wesl");
 
         field::instal(app);
         material::install(app);
@@ -46,6 +45,10 @@ impl Plugin for CornRenderingPlugin {
         extract::install(app);
         inspector::register(app);
         diagnostics::install(app);
+        render::install(app);
+    }
+    fn finish(&self, app: &mut App) {
+        render::finish(app);
     }
 }
 

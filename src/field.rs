@@ -136,13 +136,13 @@ pub fn extract_corn_fields(
         match field{
             CornField::Manual(data) => {
                 if let Ok(RenderCornField::Manual(buffer)) = prev.get(entity) {
-                    allocator.update_buffer_data(buffer, bytemuck::cast_vec(data.clone()));
+                    allocator.update_buffer_data(buffer, Box::new(data.clone()));
                     prev.get_mut(entity).unwrap().set_changed();
                 } else {
                     let buffer = allocator.allocate_buffer(CornBufferDesc::Data { 
                         label: Some("Corn Field Manual Instance Data Buffer"), 
-                        data: bytemuck::cast_vec(data.clone()), 
-                        usage: BufferUsages::VERTEX | BufferUsages::STORAGE
+                        data: Box::new(data.clone()),
+                        usage: BufferUsages::VERTEX | BufferUsages::STORAGE | BufferUsages::COPY_SRC
                     });
                     values.push((entity, RenderCornField::Manual(buffer)));
                 }

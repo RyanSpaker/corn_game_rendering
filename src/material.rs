@@ -1,6 +1,6 @@
 use bevy::{
     asset::AsAssetId, ecs::system::{SystemParamItem, lifetimeless::{SRes, SResMut}}, prelude::*, render::{
-        Extract, RenderApp, erased_render_asset::ErasedRenderAsset, render_asset::{AssetExtractionSystems, ExtractedAssets, PrepareAssetError, RenderAsset, RenderAssetPlugin}, render_resource::{AsBindGroupError, BufferUsages}
+        render_asset::{PrepareAssetError, RenderAsset}, render_resource::{AsBindGroupError, BufferUsages}
     }
 };
 use crate::{
@@ -101,25 +101,25 @@ impl RenderAsset for PreparedCornMaterial{
             debug_lod_colors, 
             wireframe 
         } = source_asset;
+        lod_distances.sort_by(f32::total_cmp);
         lod_distances.push(max_distance);
         let cutoff_count = lod_distances.len();
-        let cutoffs = bytemuck::cast_vec(lod_distances);
-        let color = CornMaterialUniform::from(color).to_bytes();
+        let color = CornMaterialUniform::from(color);
         let (cutoff_buffer, bindgroup, uniform_buffer) = if let Some(PreparedCornMaterial { 
             cutoff_buffer, bindgroup, uniform_buffer, ..
         }) = previous_asset{
-            allocator.update_buffer_data(cutoff_buffer, cutoffs);
-            allocator.update_buffer_data(uniform_buffer, color);
+            allocator.update_buffer_data(cutoff_buffer, Box::new(lod_distances));
+            allocator.update_buffer_data(uniform_buffer, Box::new([color]));
             (*cutoff_buffer, *bindgroup, *uniform_buffer)
         } else {
             let cb = allocator.allocate_buffer(CornBufferDesc::Data { 
                 label: Some("CornMaterial Cutoff Buffer"), 
-                data: cutoffs, 
+                data: Box::new(lod_distances), 
                 usage: BufferUsages::STORAGE | BufferUsages::COPY_DST 
             });
             let ub = allocator.allocate_buffer(CornBufferDesc::Data { 
                 label: Some("CornMaterial Uniform Buffer"), 
-                data: color, 
+                data: Box::new([color]), 
                 usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST
             });
             let bg = allocator.allocate_bindgroup(CornBindGroupDesc::new(

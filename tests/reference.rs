@@ -3,7 +3,7 @@ use corn_game_rendering::{
     CornFieldError,
     algorithms::{
         MAX_INSTANCES, calculate_instances, compact_instances as compact_instances_async,
-        frustum_planes, generate_instances as generate_instances_async,
+        frustum_planes, generate_instances as generate_instances_async, resolve_lod_distances,
     },
     asset::CornLOD,
     data::{CornData, CornIndirect},
@@ -158,37 +158,40 @@ fn transitions_are_resolved_for_the_model() {
         max_distance: 80.,
         ..default()
     };
-    assert_eq!(material.resolved_distances(4).unwrap(), [20., 40., 80.]);
-    assert!(material.resolved_distances(2).is_err());
-    assert!(material.resolved_distances(0).is_err());
-    for v in [0., -1., f32::NAN] {
+    assert_eq!(resolve_lod_distances(&material, 4), [20., 40., 80.]);
+    assert_eq!(resolve_lod_distances(&material, 2), [20.]);
+    assert!(resolve_lod_distances(&material, 0).is_empty());
+    use corn_game_rendering::validation::CornValidator;
+    for v in [-1., f32::NAN] {
         assert!(
             CornMaterial {
                 lod_distances: vec![v],
                 max_distance: 80.,
                 ..default()
             }
-            .resolved_distances(2)
+            .internally_valid()
             .is_err()
         );
     }
     assert!(
-        CornMaterial {
-            lod_distances: vec![],
-            ..default()
-        }
-        .resolved_distances(1)
-        .unwrap()
+        resolve_lod_distances(
+            &CornMaterial {
+                lod_distances: vec![],
+                ..default()
+            },
+            1
+        )
         .is_empty()
     );
     assert_eq!(
-        CornMaterial {
-            lod_distances: vec![],
-            max_distance: 80.,
-            ..default()
-        }
-        .resolved_distances(3)
-        .unwrap(),
+        resolve_lod_distances(
+            &CornMaterial {
+                lod_distances: vec![],
+                max_distance: 80.,
+                ..default()
+            },
+            3
+        ),
         [80., 80.]
     );
 }
@@ -278,7 +281,7 @@ fn sphere_frustum_and_transformed_world_distance() {
     );
 }
 #[test]
-fn layouts_match_gpu_struct_sizes_and_resolved_keys() {
+fn layouts_match_gpu_struct_sizes_and_pipeline_validation() {
     assert_eq!(size_of::<CornData>(), 32);
     assert_eq!(size_of::<CornIndirect>(), 20);
     assert_eq!(std::mem::offset_of!(CornData, rotation), 16);
@@ -288,17 +291,18 @@ fn layouts_match_gpu_struct_sizes_and_resolved_keys() {
         layout: CornLayout::Hexagonal,
         ..default()
     };
-    assert_eq!(
-        config.resolve_key(true).generation,
-        Some(CornLayout::Hexagonal)
-    );
+    use corn_game_rendering::validation::CornValidator;
+    assert!(config.internally_valid().is_ok());
     config.generation_backend = CornBackend::Cpu;
-    assert_eq!(config.resolve_key(true).generation, None);
+    assert!(config.internally_valid().is_ok());
     config.draw_mode = CornDrawMode::Direct;
-    assert!(config.resolve_key(true).gpu_compaction);
-    config.compact_backend = CornBackend::CpuTaskPool;
-    assert!(!config.resolve_key(true).gpu_compaction);
-    assert_eq!(config.resolve_key(false).draw_mode, CornDrawMode::Direct);
+    config.compact_backend = CornBackend::CpuAsync;
+    assert!(config.internally_valid().is_ok());
+    config.draw_mode = CornDrawMode::MultiDraw;
+    assert_eq!(
+        config.internally_valid(),
+        Err(CornFieldError::CompactDrawModeMismatch)
+    );
     assert_eq!(MAX_INSTANCES, 16_777_216);
 }
 
@@ -405,4 +409,80 @@ fn cpu_futures_yield_and_preserve_deterministic_results() {
         }
     };
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn empty_lods_and_zero_distance_are_bounded() {
+    let input = [
+        CornData {
+            scale: 1.,
+            rotation: Vec2::Y,
+            enabled: 1,
+            ..default()
+        },
+        CornData {
+            offset: Vec3::X,
+            scale: 1.,
+            rotation: Vec2::Y,
+            enabled: 1,
+            ..default()
+        },
+    ];
+    let material = CornMaterial {
+        max_distance: 0.,
+        frustum_culling: false,
+        ..default()
+    };
+    let (output, draws) = compact_instances(
+        &input,
+        Mat4::IDENTITY,
+        Vec3::ZERO,
+        &[Vec4::ZERO; 6],
+        0.,
+        &material,
+        &[],
+    );
+    assert!(output.is_empty() && draws.is_empty());
+    let (output, draws) = compact_instances(
+        &input,
+        Mat4::IDENTITY,
+        Vec3::ZERO,
+        &[Vec4::ZERO; 6],
+        0.,
+        &material,
+        &lods(1),
+    );
+    assert_eq!(output.len(), 1);
+    assert_eq!(draws[0].instance_count, 1);
+}
+
+#[test]
+fn manual_bounds_include_negative_scales_and_ignore_disabled_instances() {
+    let mesh = Mesh::from(Cuboid::new(2., 4., 2.)).translated_by(Vec3::Y * 2.);
+    let model = corn_game_rendering::asset::CornAsset::new(Handle::default(), lods(1), &mesh);
+    let field = CornField::Manual(vec![
+        CornData {
+            offset: Vec3::Y,
+            scale: -2.,
+            rotation: Vec2::Y,
+            enabled: 1,
+            ..default()
+        },
+        CornData {
+            offset: Vec3::splat(10_000.),
+            scale: 1.,
+            rotation: Vec2::Y,
+            enabled: 0,
+            ..default()
+        },
+    ]);
+    let bounds = corn_game_rendering::algorithms::compute_bounds(
+        &field,
+        &model,
+        &CornPipelineConfig::default(),
+    )
+    .unwrap();
+    assert_eq!(bounds.min().y, -7.);
+    assert_eq!(bounds.max().y, 1.);
+    assert!(bounds.max().x < 3.);
 }

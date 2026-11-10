@@ -15,10 +15,14 @@ opt-level = 1
 opt-level = 3
 
 [dependencies]
-bevy = { version = "0.19.1", features = ["free_camera"] }
+bevy = { version = "0.19.1", features = ["free_camera", "shader_format_wesl"] }
 bevy-inspector-egui = "0.37.0"
 bytemuck = "1.25.2"
 thiserror = "2.0.20"
+
+[dev-dependencies]
+wesl = "0.3.2"
+naga = { version = "29.0.4", features = ["wgsl-in"] }
 
 [features]
 default = ["dynamic"]

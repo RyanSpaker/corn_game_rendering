@@ -180,7 +180,7 @@ fn move_cutoff(distances: &mut Vec<f32>, index: usize, distance: f32) -> usize {
 }
 
 fn debug_lod_color(index: usize) -> Color32 {
-    // Same linear RGB palette and cycling as shaders/draw.wgsl.
+    // Same linear RGB palette and cycling as shaders/draw.wesl.
     let colors = [
         [0.1, 0.8, 0.2],
         [0.2, 0.4, 1.0],

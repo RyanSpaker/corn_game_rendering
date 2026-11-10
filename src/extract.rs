@@ -1,5 +1,5 @@
 use bevy::{
-    asset::AssetEventSystems, ecs::entity::EntityHashSet, pbr::MeshUniform, prelude::*, render::{Extract, RenderApp, camera::{DirtySpecializationSystems, DirtySpecializations}, render_resource::{BindGroup, DynamicUniformBuffer, GpuArrayBuffer}, sync_world::MainEntity}, utils::Parallel
+    asset::AssetEventSystems, ecs::entity::EntityHashSet, prelude::*, render::{Extract, RenderApp, camera::{DirtySpecializationSystems, DirtySpecializations}, sync_world::MainEntity}, utils::Parallel
 };
 use crate::{asset::CornModel, field::CornField, material::CornMaterialHandle, pipeline::CornPipeline};
 
@@ -16,11 +16,11 @@ impl CornFieldChanges{
     }
 }
 
-// TODO: Should corn field changes cause respecializations? 
 fn check_field_changes(
     needs_specialization: Query<Entity, (
         With<CornField>, With<CornMaterialHandle>, With<CornPipeline>, With<CornModel>,
         Or<(
+            Changed<CornField>,
             Changed<CornMaterialHandle>, AssetChanged<CornMaterialHandle>,
             Changed<CornPipeline>, AssetChanged<CornPipeline>,
             Changed<CornModel>, AssetChanged<CornModel>

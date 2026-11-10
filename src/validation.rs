@@ -66,6 +66,11 @@ impl SystemFeatures{
         requirements.all(|req| req.is_supported(self))
     }
 }
+impl FromWorld for SystemFeatures {
+    fn from_world(world: &mut World) -> Self {
+        Self::new(world.resource::<RenderDevice>(), world.resource::<RenderAdapter>())
+    }
+}
 
 
 pub trait CornValidator{
@@ -81,21 +86,27 @@ pub struct InvalidAssets<A: RenderAsset>{
 impl<A: RenderAsset> Default for InvalidAssets<A>{
     fn default() -> Self {Self { invalid: HashSet::new() }}
 }
+impl<A: RenderAsset> InvalidAssets<A> {
+    pub fn contains(&self, id: AssetId<A::SourceAsset>) -> bool {
+        self.invalid.contains(&id)
+    }
+}
 
 /// Prunes the ExtractedAssets<PreparedCornMaterial> struct to only extract valid materials
 fn validate_materials<A: RenderAsset>(
     extracted_assets: ResMut<ExtractedAssets<A>>,
     assets: Extract<Res<Assets<A::SourceAsset>>>,
     mut invalid: ResMut<InvalidAssets<A>>,
-    mut local_invalid: Local<Vec<(AssetId<A::SourceAsset>, usize)>>
+    mut local_invalid: Local<Vec<AssetId<A::SourceAsset>>>
 ) where A::SourceAsset: CornValidator {
+    invalid.invalid.retain(|id| assets.contains(*id));
     local_invalid.clear();
     // Find all extracted materials that are not valid
-    for (index, (id, _)) in extracted_assets.extracted.iter().enumerate(){
-        let Some(asset) = assets.get(*id) else {local_invalid.push((*id, index)); continue;};
+    for (id, _) in extracted_assets.extracted.iter(){
+        let Some(asset) = assets.get(*id) else {local_invalid.push(*id); continue;};
         if let Err(e) = asset.internally_valid() {
             error!("Corn Asset {}, was invalid: {}", *id, e);
-            local_invalid.push((*id, index));
+            local_invalid.push(*id);
         } else {
             invalid.invalid.remove(id);
         }
@@ -108,12 +119,12 @@ fn validate_materials<A: RenderAsset>(
         removed,
         extracted
     } = extracted_assets.into_inner();
-    for (id, index) in local_invalid.drain(..){
+    for id in local_invalid.drain(..){
         invalid.invalid.insert(id);
         added.remove(&id); modified.remove(&id); removed.insert(id);
-        // Use invalid asset id to avoid shifting Vec elements. invalid asset id materials are aborted in prepare_asset
-        extracted[index].0 = AssetId::invalid();
+        // The rejected source must never reach RenderAsset::prepare_asset.
     }
+    extracted.retain(|(id, _)| !invalid.invalid.contains(id));
 }
 
 /// Custom render asset plugin which only extracts internally valid render assets and keeps a list of invalid asset id's in the render app

@@ -298,12 +298,12 @@ impl RenderAsset for PreparedCornAsset {
         // Create indirect buffer
         // Don't reallocate if not needed
         let indirect_buffer = if let Some(asset) = previous_asset {
-            allocator.update_buffer_data(&asset.indirect_buffer, bytemuck::cast_vec(data));
+            allocator.update_buffer_data(&asset.indirect_buffer, Box::new(data));
             asset.indirect_buffer
         } else {
             let buffer = allocator.allocate_buffer(CornBufferDesc::Data { 
                 label: Some("Corn Asset Indirect Buffer"), 
-                data: bytemuck::cast_vec(data), 
+                data: Box::new(data),
                 usage: BufferUsages::COPY_SRC | BufferUsages::COPY_DST
             });
             allocator.add_owned_buffers(asset_id.untyped(), [buffer]);
@@ -375,6 +375,7 @@ mod test {
             CornAssetPlugin::default(),
         ));
         app.insert_resource(CompressedImageFormatSupport(CompressedImageFormats::all()));
+        app.init_asset::<crate::pipeline::CornPipelineConfig>();
         app.finish();
         app.cleanup();
         app

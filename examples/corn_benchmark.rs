@@ -1,4 +1,4 @@
-//! Debug runner: --cpu, --cpu-async, --cpu-task-pool, --direct, --hex. P toggles logging.
+//! Debug runner: --cpu, --cpu-async, --direct, --hex. P toggles logging.
 mod support;
 use bevy::{
     camera_controller::free_camera::{FreeCamera, FreeCameraPlugin},
@@ -52,7 +52,9 @@ fn setup(
         generator: CornGenerator::PreGenerated,
         generation_backend,
         compact_backend,
-        draw_mode: if args.iter().any(|a| a == "--direct") {
+        draw_mode: if args.iter().any(|a| a == "--direct")
+            || matches!(compact_backend, CornBackend::Cpu | CornBackend::CpuAsync)
+        {
             CornDrawMode::Direct
         } else if indiv {
             CornDrawMode::IndividualIndirect
@@ -92,7 +94,6 @@ fn toggle_logging(keys: Res<ButtonInput<KeyCode>>, mut settings: ResMut<CornRend
 
 fn backend(args: &[String], prefix: &str, fallback: CornBackend) -> CornBackend {
     for (flag, backend) in [
-        ("cpu-task-pool", CornBackend::CpuTaskPool),
         ("cpu-async", CornBackend::CpuAsync),
         ("cpu", CornBackend::Cpu),
         ("gpu", CornBackend::Gpu),

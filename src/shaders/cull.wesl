@@ -7,7 +7,6 @@ struct Cull {
     dimensions: vec4<u32>,
     mesh_offsets: vec4<u32>,
 }
-struct Material { max_distance: f32, cutoffs: array<f32> }
 struct Indirect { index_count: u32, instance_count: u32, first_index: u32, base_vertex: i32, first_instance: u32 }
 @group(0) @binding(0) var<uniform> config: Cull;
 @group(0) @binding(1) var<storage, read> instances: array<CornData>;
@@ -18,7 +17,8 @@ struct Indirect { index_count: u32, instance_count: u32, first_index: u32, base_
 @group(0) @binding(5) var<storage, read_write> totals: array<u32>;
 @group(0) @binding(6) var<storage, read_write> indirect: array<Indirect>;
 @group(0) @binding(7) var<storage, read_write> compacted: array<CornData>;
-@group(0) @binding(8) var<storage, read> material: Material;
+// Transition cutoffs followed by max_distance; this matches PreparedCornMaterial.
+@group(0) @binding(8) var<storage, read> cutoffs: array<f32>;
 var<workgroup> scratch: array<u32, 256>;
 // Blelloch exclusive scan: 256 elements, 128 threads, O(n) work.
 fn exclusive_scan(lane: u32) -> u32 {
@@ -49,8 +49,10 @@ fn choose_lod(id: u32) -> u32 {
     if stalk.enabled == 0u { return config.dimensions.y; }
     let center = (config.world_from_field * vec4<f32>(stalk.offset, 1.0)).xyz;
     let radius = config.camera_radius.w * abs(stalk.scale);
+    if !all(abs(center) <= vec3<f32>(3.402823e38)) || !(radius <= 3.402823e38) { return config.dimensions.y; }
     let distance = length(center - config.camera_radius.xyz);
-    if material.max_distance > 0.0 && distance > material.max_distance + radius { return config.dimensions.y; }
+    let max_distance = cutoffs[arrayLength(&cutoffs) - 1u];
+    if distance > max_distance + radius { return config.dimensions.y; }
     if config.dimensions.w != 0u {
         for (var p = 0u; p < 6u; p++) {
             let plane = config.planes[p];
@@ -60,8 +62,8 @@ fn choose_lod(id: u32) -> u32 {
     var lod = 0u;
     while lod + 1u < config.dimensions.y {
         // Missing cutoffs extend to max_distance, just like the CPU resolver.
-        var cutoff = material.max_distance;
-        if lod < arrayLength(&material.cutoffs) { cutoff = material.cutoffs[lod]; }
+        var cutoff = max_distance;
+        if lod + 1u < arrayLength(&cutoffs) { cutoff = cutoffs[lod]; }
         if distance < cutoff { break; }
         lod++;
     }

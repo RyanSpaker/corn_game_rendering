@@ -26,15 +26,21 @@ fn generate(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) g
     let col = select(within, within - config.dimensions.x, odd);
     let seed = id ^ config.dimensions.w;
     var x = f32(col); var z = f32(row);
-#ifdef HEXAGONAL
-    x += f32(u32(odd)) * 0.5; z *= 0.8660254;
-#endif
+    @if(HEXAGONAL) {
+        x += f32(u32(odd)) * 0.5; z *= 0.8660254;
+    }
     let spacing = config.spacing_jitter.xy;
     let jitter = config.spacing_jitter.z;
     let angle = random(seed + 3u) * 6.283185307179586;
-    instances[id] = CornData(config.origin.xyz + vec3<f32>(
-        x * spacing.x + (random(seed) - 0.5) * jitter * spacing.x, 0.0,
-        z * spacing.y + (random(seed + 1u) - 0.5) * jitter * spacing.y),
+    instances[id] = CornData(
+        config.origin.xyz + vec3<f32>(
+            x * spacing.x + (random(seed) - 0.5) * jitter * spacing.x, 
+            0.0,
+            z * spacing.y + (random(seed + 1u) - 0.5) * jitter * spacing.y
+        ),
         config.scale_range.x + random(seed + 2u) * (config.scale_range.y - config.scale_range.x),
-        vec2<f32>(sin(angle), cos(angle)), id, 1u);
+        vec2<f32>(sin(angle), cos(angle)), 
+        id, 
+        1u
+    );
 }

@@ -1,9 +1,16 @@
 //! Deterministic CPU generation and culling, also used as the GPU test oracle.
 use crate::{
-    CornFieldError, asset::{CornAsset, CornLOD}, data::{CornData, CornIndirect}, field::{CornField, FieldDesc, FieldSpacing}, material::CornMaterial, pipeline::{CornLayout, CornPipelineConfig},
+    CornFieldError,
+    asset::{CornAsset, CornLOD},
+    data::{CornData, CornIndirect},
+    field::{CornField, FieldDesc, FieldSpacing},
+    material::CornMaterial,
+    pipeline::{CornLayout, CornPipelineConfig},
 };
 use bevy::{
-    camera::primitives::Aabb, math::{Mat3, Mat4, Vec2, Vec3, Vec4}, prelude::*,
+    camera::primitives::Aabb,
+    math::{Mat3, Mat4, Vec2, Vec3, Vec4},
+    prelude::*,
 };
 
 /// Maximum work between cooperative suspension points.
@@ -70,6 +77,9 @@ impl GenerationGrid {
         let count = u64::from(rows.div_ceil(2)) * u64::from(columns)
             + u64::from(rows / 2) * u64::from(odd_columns);
         let count = u32::try_from(count).map_err(|_| CornFieldError::CountOverflow)?;
+        if count > MAX_INSTANCES {
+            return Err(CornFieldError::CountOverflow);
+        }
         let origin = desc.center
             - Vec3::new(
                 if spacing.x.is_finite() {
@@ -111,28 +121,36 @@ fn random(x: u32) -> f32 {
 pub fn compute_bounds(
     field: &CornField,
     model: &CornAsset,
-    pipeline: &CornPipelineConfig
+    pipeline: &CornPipelineConfig,
 ) -> Option<Aabb> {
     let model_min_y = model.aabb.min().y;
     let model_max_y = model.aabb.max().y;
     let (min, max) = match &*field {
         CornField::Manual(instances) => {
-            if field.instance_count().is_err() {return None;}
+            if field.instance_count().is_err() {
+                return None;
+            }
             let mut min = Vec3::splat(f32::INFINITY);
             let mut max = Vec3::splat(f32::NEG_INFINITY);
             for i in instances {
-                let radial = model.radius * i.scale;
-                min = min.min(i.offset + Vec3::new(-radial, model_min_y * i.scale, -radial));
-                max = max.max(i.offset + Vec3::new(radial, model_max_y * i.scale, radial));
+                if i.enabled == 0 {
+                    continue;
+                }
+                let radial = model.radius * i.scale.abs();
+                let y = Vec2::new(model_min_y * i.scale, model_max_y * i.scale);
+                min = min.min(i.offset + Vec3::new(-radial, y.min_element(), -radial));
+                max = max.max(i.offset + Vec3::new(radial, y.max_element(), radial));
             }
-            if instances.is_empty() {
+            if !instances.iter().any(|i| i.enabled != 0) {
                 (Vec3::ZERO, Vec3::ZERO)
             } else {
                 (min, max)
             }
         }
         CornField::Generated(desc) => {
-            let Ok(grid) = GenerationGrid::new(desc, &pipeline.layout) else {return None};
+            let Ok(grid) = GenerationGrid::new(desc, &pipeline.layout) else {
+                return None;
+            };
             let radial = model.radius * desc.scale_range.y;
             let jitter = grid.spacing * desc.jitter * 0.5;
             let extents = desc.half_extents + jitter + Vec2::splat(radial);
@@ -236,7 +254,7 @@ pub async fn generate_instances(
     Ok(result)
 }
 
-/// Unnormalized inward planes for Bevy's 0..1 reVece-Z clip volume. A zero
+/// Unnormalized inward planes for Bevy's 0..1 reverse-Z clip volume. A zero
 /// normal at an infinite far plane is valid and never rejects an instance.
 pub fn frustum_planes(clip_from_world: Mat4) -> [Vec4; 6] {
     let m = clip_from_world.transpose();
@@ -256,8 +274,17 @@ pub(crate) fn transform_stretch(m: Mat4) -> f32 {
     let row = a.transpose().x_axis.abs() + a.transpose().y_axis.abs() + a.transpose().z_axis.abs();
     (col.max_element() * row.max_element()).sqrt()
 }
-/// Stable LOD grouping, yielding between bounded chunks of classification and copying.
-/// The compacted stream uses `enabled` for the debug LOD.
+/// Sorted transitions, extended to the model's LOD count. Extra transitions
+/// are ignored; the final LOD always exists even past the last cutoff.
+pub fn resolve_lod_distances(material: &CornMaterial, lod_count: usize) -> Vec<f32> {
+    let mut cutoffs = material.lod_distances.clone();
+    cutoffs.sort_by(f32::total_cmp);
+    cutoffs.resize(lod_count.saturating_sub(1), material.max_distance);
+    cutoffs
+}
+
+/// Stable counting-sort compaction: one classification pass and one scatter
+/// pass, using O(instances + LODs) memory without per-LOD instance vectors.
 #[allow(clippy::too_many_arguments)]
 pub async fn compact_instances(
     instances: &[CornData],
@@ -268,52 +295,75 @@ pub async fn compact_instances(
     material: &CornMaterial,
     lods: &[CornLOD],
 ) -> (Vec<CornData>, Vec<CornIndirect>) {
-    let mut cutoffs = material.lod_distances.clone();
-    cutoffs.push(material.max_distance);
-    let stretch = transform_stretch(world_from_field);
-    let mut groups = vec![Vec::new(); lods.len()];
+    if lods.is_empty() {
+        return (vec![], vec![]);
+    }
+    let cutoffs = resolve_lod_distances(material, lods.len());
+    let radius = radius * transform_stretch(world_from_field);
+    let plane_lengths = planes.map(|plane| plane.truncate().length());
+    let mut counts = vec![0u32; lods.len()];
+    let mut votes = Vec::with_capacity(instances.len());
     for (index, instance) in instances.iter().enumerate() {
         if index > 0 && index.is_multiple_of(CPU_CHUNK) {
             bevy::tasks::futures_lite::future::yield_now().await;
         }
-        if instance.enabled == 0 {
-            continue;
-        }
         let center = world_from_field.transform_point3(instance.offset);
-        let r = radius * instance.scale.abs() * stretch;
+        let r = radius * instance.scale.abs();
         let distance = center.distance(camera);
-        if material.max_distance > 0. && distance > material.max_distance + r {
-            continue;
-        }
-        if material.frustum_culling
-            && planes
+        let visible = instance.enabled != 0
+            && center.is_finite()
+            && r.is_finite()
+            && distance <= material.max_distance + r
+            && (!material.frustum_culling
+                || planes
+                    .iter()
+                    .zip(plane_lengths)
+                    .all(|(p, length)| p.dot(center.extend(1.)) >= -r * length));
+        let lod = if visible {
+            cutoffs
                 .iter()
-                .any(|p| p.dot(center.extend(1.)) < -r * p.truncate().length())
-        {
-            continue;
+                .take_while(|&&cutoff| distance >= cutoff)
+                .count()
+        } else {
+            lods.len()
+        };
+        votes.push(lod);
+        if visible {
+            counts[lod] += 1;
         }
-        let lod = cutoffs
-            .iter()
-            .take_while(|cutoff| distance >= **cutoff)
-            .count();
-        let mut instance = *instance;
-        instance.enabled = lod as u32;
-        groups[lod].push(instance);
     }
-    let mut compacted = Vec::new();
-    let mut indirect = Vec::new();
-    for (lod, group) in lods.iter().zip(groups) {
-        indirect.push(CornIndirect {
-            index_count: lod.index_count as u32,
-            instance_count: group.len() as u32,
-            first_index: lod.index_offset as u32,
-            base_vertex: 0,
-            first_instance: compacted.len() as u32,
-        });
-        for chunk in group.chunks(CPU_CHUNK) {
-            compacted.extend_from_slice(chunk);
+    let mut start = 0;
+    let indirect: Vec<_> = lods
+        .iter()
+        .zip(&counts)
+        .map(|(lod, &count)| {
+            let draw = CornIndirect {
+                index_count: lod.index_count as u32,
+                instance_count: count,
+                first_index: lod.index_offset as u32,
+                base_vertex: 0,
+                first_instance: start,
+            };
+            start += count;
+            draw
+        })
+        .collect();
+    let mut cursors: Vec<_> = indirect
+        .iter()
+        .map(|draw| draw.first_instance as usize)
+        .collect();
+    let mut output = vec![CornData::default(); start as usize];
+    for (index, (instance, lod)) in instances.iter().zip(votes).enumerate() {
+        if index > 0 && index.is_multiple_of(CPU_CHUNK) {
             bevy::tasks::futures_lite::future::yield_now().await;
         }
+        if lod == lods.len() {
+            continue;
+        }
+        let mut instance = *instance;
+        instance.enabled = lod as u32;
+        output[cursors[lod]] = instance;
+        cursors[lod] += 1;
     }
-    (compacted, indirect)
+    (output, indirect)
 }

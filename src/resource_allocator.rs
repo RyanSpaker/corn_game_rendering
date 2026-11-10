@@ -1,6 +1,7 @@
 use bevy::{
     asset::UntypedAssetId, platform::collections::{HashMap, HashSet}, prelude::*, render::{Render, RenderApp, RenderSystems, render_resource::*, renderer::{RenderDevice, RenderQueue}}
 };
+use bytemuck::Pod;
 
 /// An index into the hashmaps of CornRenderAllocator. used to describe both bindgroups and buffers, with ids overlapping between them.
 pub type CornResourceId = usize;
@@ -41,10 +42,10 @@ impl CornResourceAllocator{
     }
     /// Adds a set of bindgroups as owned by an asset
     pub fn add_owned_bindgroups(&mut self, id: UntypedAssetId, bindgroups: impl IntoIterator<Item = CornResourceId>){
-        if let Some(owned) = self.owned_buffers.get_mut(&id) {
+        if let Some(owned) = self.owned_bindgroups.get_mut(&id) {
             owned.extend(bindgroups.into_iter());
         }else {
-            self.owned_buffers.insert(id, bindgroups.into_iter().collect());
+            self.owned_bindgroups.insert(id, bindgroups.into_iter().collect());
         }
     }
     /// Deallocates all owned resources of an asset
@@ -90,7 +91,7 @@ impl CornResourceAllocator{
     }
     /// Resets the buffer to use data, reinitializing the buffer only if it's length changed.
     /// Returns true if it's length changed
-    pub fn update_buffer_data(&mut self, id: &CornResourceId, data: Vec<u8>) -> bool{
+    pub fn update_buffer_data(&mut self, id: &CornResourceId, data: Box<dyn BufferData>) -> bool{
         let Some(buffer) = self.buffers.get_mut(id) 
         else {panic!("Tried to update buffer id that does not exist");};
         self.unprepared_buffers.insert(*id);
@@ -106,13 +107,6 @@ impl CornResourceAllocator{
             }
         }
         reinit
-    }
-    /// Overwrites data in a buffer with new data.
-    pub fn overwrite_buffer(&mut self, id: CornResourceId, offset: u64, data: Vec<u8>) {
-        let Some(buffer) = self.buffers.get_mut(&id) 
-        else {panic!("Tried to overwrite buffer that does not exist.")};
-        buffer.overwrite(offset, data);
-        self.unprepared_buffers.insert(id);
     }
     /// checks if a buffer id refers to a cached buffer
     pub fn buffer_exists(&self, id: &CornResourceId) -> bool {self.buffers.contains_key(id)}
@@ -167,6 +161,7 @@ impl CornResourceAllocator{
     }
     /// Inserts an unprepared bindgroup with id into the allocator
     pub fn insert_bindgroup(&mut self, id: CornResourceId, desc: CornBindGroupDesc){
+        self.deallocate_bindroup(id);
         for buffer_id in desc.managed_dependencies.iter(){
             self.dependencies.entry(*buffer_id).or_default().insert(id);
         }
@@ -222,7 +217,7 @@ enum CornBuffer{
     Stale{
         buffer: Buffer,
         offset: u64,
-        data: Vec<u8>
+        data: Box<dyn BufferData>
     },
     Prepared(Buffer)
 }
@@ -246,31 +241,15 @@ impl CornBuffer{
         match self{
             CornBuffer::Unprepared(desc) => *self = CornBuffer::Prepared(desc.create_buffer(device)),
             CornBuffer::Stale { buffer, offset, data } => {
-                queue.write_buffer(buffer, *offset, data);
+                queue.write_buffer(buffer, *offset, data.as_bytes());
                 *self = Self::Prepared(buffer.to_owned())
             },
             CornBuffer::Empty => panic!("Tried to prepare Empty buffer"),
             _ => {}
         };
     }
-    /// overwrites a buffers data.
-    fn overwrite(&mut self, offset: u64, data: Vec<u8>) {
-        match self{
-            CornBuffer::Empty => panic!("Cannot overwrite buffer that is Empty"),
-            CornBuffer::Unprepared(desc) => *desc = CornBufferDesc::Data { 
-                label: desc.label(), data, usage: desc.usage() 
-            },
-            CornBuffer::Prepared(buffer) | CornBuffer::Stale { buffer, ..} => {
-                if buffer.size() >= data.len() as u64 + offset{
-                    *self = CornBuffer::Stale { buffer: buffer.to_owned(), offset, data}
-                } else {
-                    error!("Data exceeds buffer length, failed to overwrite buffer.");
-                }
-            }
-        }
-    }
     /// Changes data of buffer, reinitializing if length changed. returns true if it became unprepared.
-    fn update(&mut self, data: Vec<u8>) -> bool {
+    fn update(&mut self, data: Box<dyn BufferData>) -> bool {
         let mut reinit = false;
         match self{
             CornBuffer::Empty => panic!("Cannot update empty buffer"),
@@ -290,8 +269,42 @@ impl CornBuffer{
     }
 }
 
+pub trait BufferData: Send+Sync{
+    fn as_bytes(&self) -> &[u8];
+    fn len(&self) -> usize;
+    fn clone_box(&self) -> Box<dyn BufferData>;
+}
+impl<T: Pod+Clone+Send+Sync> BufferData for Vec<T>{
+    fn as_bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(self)
+    }
+    fn len(&self) -> usize {
+        self.len()*size_of::<T>()
+    }
+    fn clone_box(&self) -> Box<dyn BufferData> {
+        Box::new(self.clone())
+    }
+}
+impl<T: Pod+Clone+Send+Sync> BufferData for [T; 1]{
+    fn as_bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(self)
+    }
+    fn len(&self) -> usize {
+        size_of::<T>()
+    }
+    fn clone_box(&self) -> Box<dyn BufferData> {
+        Box::new(self.clone())
+    }
+}
+
+impl Clone for Box<dyn BufferData>{
+    fn clone(&self) -> Self {
+        self.clone_box()
+    }
+}
+
 /// Description of a buffer to be created
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum CornBufferDesc{
     Blank{
         label: Option<&'static str>,
@@ -301,7 +314,7 @@ pub enum CornBufferDesc{
     },
     Data{
         label: Option<&'static str>,
-        data: Vec<u8>,
+        data: Box<dyn BufferData>,
         usage: BufferUsages,
     }
 }
@@ -341,9 +354,9 @@ impl CornBufferDesc{
                 label, 
                 data, 
                 usage 
-            } => render_device.create_buffer_with_data(&BufferInitDescriptor { 
+            } => render_device.create_buffer_with_data(&BufferInitDescriptor {
                 label: *label, 
-                contents: data, 
+                contents: data.as_bytes(), 
                 usage: *usage | BufferUsages::COPY_DST
             })
         }

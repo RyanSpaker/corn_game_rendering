@@ -79,7 +79,7 @@ fn setup(
         FreeCamera::default(),
     ));
     info!(
-        "I: inspector; C: cycle GPU/CPU/cooperative/task pool; L: LOD colors. Edit CornField and asset parameters live."
+        "I: inspector; C: cycle GPU/CPU/async CPU; L: LOD colors. Edit CornField and asset parameters live."
     );
 }
 fn controls(
@@ -92,8 +92,7 @@ fn controls(
             let backend = match config.compact_backend {
                 CornBackend::Auto | CornBackend::Gpu => CornBackend::Cpu,
                 CornBackend::Cpu => CornBackend::CpuAsync,
-                CornBackend::CpuAsync => CornBackend::CpuTaskPool,
-                CornBackend::CpuTaskPool => CornBackend::Auto,
+                CornBackend::CpuAsync => CornBackend::Auto,
             };
             config.compact_backend = backend;
             config.generation_backend = backend;
