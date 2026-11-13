@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use corn_game_rendering::{
     CornFieldError,
     algorithms::{
-        MAX_INSTANCES, calculate_instances, compact_instances as compact_instances_async,
+        calculate_instances, compact_instances as compact_instances_async,
         frustum_planes, generate_instances as generate_instances_async, resolve_lod_distances,
     },
     asset::CornLOD,
@@ -16,7 +16,7 @@ fn field(columns: u32, rows: u32) -> CornField {
     CornField::Generated(FieldDesc {
         half_extents: half,
         center: Vec3::new(half.x, 0., half.y),
-        spacing: FieldSpacing::Auto(1.),
+        spacing: FieldSpacing::Hex(1.),
         ..default()
     })
 }
@@ -36,7 +36,7 @@ fn layouts_and_seed_are_deterministic() {
     let mut f = CornField::Generated(FieldDesc {
         half_extents: Vec2::new(1.25, 0.45),
         center: Vec3::new(1.25, 0., 0.45),
-        spacing: FieldSpacing::Auto(1.),
+        spacing: FieldSpacing::Hex(1.),
         ..default()
     });
     let hex = generate_instances(&f, CornLayout::Hexagonal).unwrap();
@@ -74,7 +74,7 @@ fn rectangular_axes_hex_short_rows_and_infinite_spacing() {
     };
     let hex = generate_instances(&CornField::Generated(desc), CornLayout::Hexagonal).unwrap();
     assert_eq!(hex.len(), 5); // three even-row and two odd-row positions
-    desc.spacing = FieldSpacing::Auto(f32::INFINITY);
+    desc.spacing = FieldSpacing::Hex(f32::INFINITY);
     desc.center = Vec3::new(5., 2., -4.);
     for layout in [CornLayout::Rectangular, CornLayout::Hexagonal] {
         let out = generate_instances(&CornField::Generated(desc), layout).unwrap();
@@ -99,7 +99,7 @@ fn validation_empty_manual_and_overflow() {
     assert_eq!(
         CornField::Generated(FieldDesc {
             half_extents: Vec2::splat(f32::MAX),
-            spacing: FieldSpacing::Auto(1.),
+            spacing: FieldSpacing::Hex(1.),
             ..default()
         })
         .instance_count(),
@@ -107,7 +107,7 @@ fn validation_empty_manual_and_overflow() {
     );
     for desc in [
         FieldDesc {
-            spacing: FieldSpacing::Auto(0.),
+            spacing: FieldSpacing::Hex(0.),
             ..default()
         },
         FieldDesc {
@@ -303,7 +303,6 @@ fn layouts_match_gpu_struct_sizes_and_pipeline_validation() {
         config.internally_valid(),
         Err(CornFieldError::CompactDrawModeMismatch)
     );
-    assert_eq!(MAX_INSTANCES, 16_777_216);
 }
 
 #[test]
@@ -479,7 +478,6 @@ fn manual_bounds_include_negative_scales_and_ignore_disabled_instances() {
     let bounds = corn_game_rendering::algorithms::compute_bounds(
         &field,
         &model,
-        &CornPipelineConfig::default(),
     )
     .unwrap();
     assert_eq!(bounds.min().y, -7.);

@@ -5,7 +5,6 @@ use crate::{
     data::{CornData, CornIndirect},
     field::{CornField, FieldDesc, FieldSpacing},
     material::CornMaterial,
-    pipeline::{CornLayout, CornPipelineConfig},
 };
 use bevy::{
     camera::primitives::Aabb,
@@ -15,8 +14,6 @@ use bevy::{
 
 /// Maximum work between cooperative suspension points.
 pub(crate) const CPU_CHUNK: usize = 2048;
-
-pub const MAX_INSTANCES: u32 = 256 * 256 * 256;
 
 /// Resolved rectangular rows or alternating long/short hexagonal rows.
 #[derive(Clone, Copy, Debug)]
@@ -28,80 +25,50 @@ pub(crate) struct GenerationGrid {
     pub origin: Vec3,
 }
 impl GenerationGrid {
-    pub fn new(desc: &FieldDesc, layout: &CornLayout) -> Result<Self, CornFieldError> {
-        if !desc.half_extents.is_finite()
-            || desc.half_extents.min_element() < 0.
-            || !desc.center.is_finite()
-            || !desc.spacing.is_valid()
-            || !desc.jitter.is_finite()
-            || !(0. ..=1.).contains(&desc.jitter)
-            || !desc.scale_range.is_finite()
-            || desc.scale_range.x <= 0.
-            || desc.scale_range.y < desc.scale_range.x
-        {
+    pub fn new(desc: &FieldDesc) -> Result<Self, CornFieldError> {
+        if !desc.is_valid() {
             return Err(CornFieldError::InvalidFieldDesc);
         }
-        let spacing = match (layout, desc.spacing) {
-            (CornLayout::Rectangular, FieldSpacing::Auto(v)) => Vec2::splat(v),
-            (CornLayout::Rectangular, FieldSpacing::Rect(v)) => v,
-            (CornLayout::Hexagonal, FieldSpacing::Auto(v) | FieldSpacing::Hex(v)) => Vec2::splat(v),
-            _ => return Err(CornFieldError::InvalidFieldDesc),
-        };
         let axis_count = |width: f64, step: f64| -> Result<u32, CornFieldError> {
-            let count = (width / step).floor() + 1.;
-            if count > u32::MAX as f64 {
-                return Err(CornFieldError::CountOverflow);
-            }
-            Ok(count as u32)
+            let count = (width / step).floor() as usize + 1;
+            u32::try_from(count).map_err(|_| CornFieldError::CountOverflow)
         };
         let width = desc.half_extents.as_dvec2() * 2.;
-        let columns = axis_count(width.x, spacing.x as f64)?;
-        let rows = axis_count(
-            width.y,
-            spacing.y as f64
-                * if matches!(layout, CornLayout::Hexagonal) {
-                    3_f64.sqrt() * 0.5
+        let columns = axis_count(width.x, match desc.spacing {
+            FieldSpacing::Hex(r) => r,
+            FieldSpacing::Rect(v) => v.x
+        } as f64)?;
+        let rows = axis_count(width.y, match desc.spacing {
+            FieldSpacing::Hex(r) => r as f64 * 3_f64.sqrt() * 0.5,
+            FieldSpacing::Rect(v) => v.y as f64
+        })?;
+        let odd_columns = match desc.spacing{
+            FieldSpacing::Hex(r) if r.is_finite() => {
+                if width.x < r as f64 * 0.5 {
+                    0
                 } else {
-                    1.
-                },
-        )?;
-        let odd_columns = if matches!(layout, CornLayout::Hexagonal) && spacing.x.is_finite() {
-            if width.x < spacing.x as f64 * 0.5 {
-                0
-            } else {
-                axis_count(width.x - spacing.x as f64 * 0.5, spacing.x as f64)?
-            }
-        } else {
-            columns
+                    axis_count(width.x - r as f64 * 0.5, r as f64)?
+                }
+            },
+            _ => columns
         };
         let count = u64::from(rows.div_ceil(2)) * u64::from(columns)
             + u64::from(rows / 2) * u64::from(odd_columns);
         let count = u32::try_from(count).map_err(|_| CornFieldError::CountOverflow)?;
-        if count > MAX_INSTANCES {
-            return Err(CornFieldError::CountOverflow);
-        }
-        let origin = desc.center
-            - Vec3::new(
-                if spacing.x.is_finite() {
-                    desc.half_extents.x
-                } else {
-                    0.
-                },
-                0.,
-                if spacing.y.is_finite() {
-                    desc.half_extents.y
-                } else {
-                    0.
-                },
-            );
+        let spacing = match desc.spacing{
+            FieldSpacing::Hex(r) if r.is_finite() => Vec2::splat(r),
+            FieldSpacing::Rect(v) => Vec2::new(
+                if v.x.is_finite() {v.x} else {0.0}, 
+                if v.y.is_finite() {v.y} else {0.0}
+            ),
+            _ => Vec2::ZERO
+        };
+        let origin = desc.center - Vec3::new(spacing.x, 0.0, spacing.y);
         Ok(Self {
             columns,
             odd_columns,
             count,
-            spacing: Vec2::new(
-                if spacing.x.is_finite() { spacing.x } else { 0. },
-                if spacing.y.is_finite() { spacing.y } else { 0. },
-            ),
+            spacing,
             origin,
         })
     }
@@ -121,7 +88,6 @@ fn random(x: u32) -> f32 {
 pub fn compute_bounds(
     field: &CornField,
     model: &CornAsset,
-    pipeline: &CornPipelineConfig,
 ) -> Option<Aabb> {
     let model_min_y = model.aabb.min().y;
     let model_max_y = model.aabb.max().y;
@@ -148,7 +114,7 @@ pub fn compute_bounds(
             }
         }
         CornField::Generated(desc) => {
-            let Ok(grid) = GenerationGrid::new(desc, &pipeline.layout) else {
+            let Ok(grid) = GenerationGrid::new(desc) else {
                 return None;
             };
             let radial = model.radius * desc.scale_range.y;
@@ -190,20 +156,14 @@ pub fn calculate_instances(half_extents: &Vec2, spacing: &FieldSpacing) -> usize
             half_extents: *half_extents,
             spacing: *spacing,
             ..default()
-        },
-        if matches!(spacing, FieldSpacing::Hex(_)) {
-            &CornLayout::Hexagonal
-        } else {
-            &CornLayout::Rectangular
-        },
+        }
     )
     .map_or(usize::MAX, |grid| grid.count as usize)
 }
 
 /// Deterministic generation with cooperative suspension between bounded chunks.
 pub async fn generate_instances(
-    field: &CornField,
-    layout: CornLayout,
+    field: &CornField
 ) -> Result<Vec<CornData>, CornFieldError> {
     let CornField::Generated(desc) = field else {
         field.instance_count()?;
@@ -217,10 +177,7 @@ pub async fn generate_instances(
         }
         return Ok(result);
     };
-    let grid = GenerationGrid::new(desc, &layout)?;
-    if grid.count > MAX_INSTANCES {
-        return Err(CornFieldError::CountOverflow);
-    }
+    let grid = GenerationGrid::new(desc)?;
     let mut result = Vec::with_capacity(grid.count as usize);
     for id in 0..grid.count {
         let pair_width = grid.columns + grid.odd_columns;
@@ -230,7 +187,7 @@ pub async fn generate_instances(
         let row = pair * 2 + u32::from(odd);
         let col = if odd { within - grid.columns } else { within };
         let seed = id ^ desc.seed;
-        let hex = layout == CornLayout::Hexagonal;
+        let hex = matches!(desc.spacing, FieldSpacing::Hex(_));
         let x = (col as f32 + if hex && odd { 0.5 } else { 0. }) * grid.spacing.x;
         let z = row as f32 * grid.spacing.y * if hex { 0.8660254 } else { 1. };
         let angle = random(seed.wrapping_add(3)) * std::f32::consts::TAU;

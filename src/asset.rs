@@ -29,7 +29,6 @@ use thiserror::Error;
 use crate::algorithms::compute_bounds;
 use crate::asset_query::AssetOf;
 use crate::field::CornField;
-use crate::pipeline::CornPipeline;
 use crate::resource_allocator::{CornBufferDesc, CornResourceAllocator, CornResourceId};
 
 /// Adds all corn asset loading and processing functionality
@@ -332,17 +331,17 @@ impl RenderAsset for PreparedCornAsset {
 fn update_field_bounds(
     mut commands: Commands,
     fields: Query<(
-        Entity, &CornField, AssetOf<CornModel>, AssetOf<CornPipeline>
+        Entity, &CornField, AssetOf<CornModel>
     ), Or<(
-        Changed<CornField>, Changed<CornPipeline>, Changed<CornModel>, 
-        AssetChanged<CornModel>, AssetChanged<CornPipeline>, 
+        Changed<CornField>, Changed<CornModel>, 
+        AssetChanged<CornModel>,
         Without<Aabb>
     )>>
 ) {
     let mut values = Vec::with_capacity(fields.count());
-    for (entity, field, model, pipeline) in fields.into_iter() {
+    for (entity, field, model) in fields.into_iter() {
         // compute bounds
-        let Some(bounds) = compute_bounds(field, model, pipeline) else {continue;};
+        let Some(bounds) = compute_bounds(field, model) else {continue;};
         values.push((entity, bounds));
     }
     commands.insert_batch(values);

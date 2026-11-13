@@ -87,34 +87,20 @@ impl InspectorPrimitive for CornField {
 impl InspectorPrimitive for FieldSpacing {
     fn ui(&mut self, ui: &mut egui::Ui, _: &dyn Any, id: Id, mut env: InspectorUi<'_, '_>) -> bool {
         ui.push_id(id, |ui| {
-            let mut variant = match self {
-                FieldSpacing::Auto(_) => 0,
-                FieldSpacing::Hex(_) => 1,
-                FieldSpacing::Rect(_) => 2,
-            };
-            let before = variant;
+            let mut hex = matches!(self, FieldSpacing::Hex(_));
+            let before = hex;
             egui::ComboBox::from_id_salt("spacing_variant")
-                .selected_text(["Auto", "Hex", "Rect"][variant])
+                .selected_text(if hex {"Hex"} else {"Rect"})
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut variant, 0, "Auto");
-                    ui.selectable_value(&mut variant, 1, "Hex");
-                    ui.selectable_value(&mut variant, 2, "Rect");
+                    ui.selectable_value(&mut hex, false, "Rect");
+                    ui.selectable_value(&mut hex, true, "Hex");
                 });
-            let mut changed = variant != before;
+            let mut changed = hex != before;
             if changed {
-                *self = match variant {
-                    0 => {
-                        let FieldSpacing::Hex(v) = self.as_hex() else {
-                            unreachable!()
-                        };
-                        FieldSpacing::Auto(v)
-                    }
-                    1 => self.as_hex(),
-                    _ => self.as_rect(),
-                };
+                *self = if hex {self.as_hex()} else {self.as_rect()};
             }
             changed |= match self {
-                FieldSpacing::Auto(radius) | FieldSpacing::Hex(radius) => {
+                FieldSpacing::Hex(radius) => {
                     env.ui_for_reflect(radius, ui)
                 }
                 FieldSpacing::Rect(spacing) => env.ui_for_reflect(spacing, ui),

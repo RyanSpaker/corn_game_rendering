@@ -38,7 +38,7 @@ impl Plugin for CornRenderingPlugin {
         embedded_asset!(app, "shaders/scan.wesl");
         embedded_asset!(app, "shaders/draw.wesl");
 
-        field::instal(app);
+        field::install(app);
         material::install(app);
         pipeline::install(app);
         resource_allocator::install(app);
@@ -62,7 +62,7 @@ pub mod prelude {
         field::{CornField, FieldDesc, FieldSpacing},
         material::{CornMaterial, CornMaterialHandle},
         pipeline::{
-            CornBackend, CornDrawMode, CornGenerator, CornLayout, CornPipeline, CornPipelineConfig,
+            CornDrawMode, CornGenerator, CornPipeline, CornPipelineConfig,
         },
     };
 }

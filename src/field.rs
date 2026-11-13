@@ -1,5 +1,5 @@
 //! Main-world API and deterministic stage-one reference algorithms.
-use crate::{CornFieldError, algorithms::GenerationGrid, data::CornData, resource_allocator::{CornBufferDesc, CornResourceAllocator, CornResourceId}};
+use crate::{CornFieldError, algorithms::GenerationGrid, data::{CornData, GenerationUniform}, resource_allocator::{CornBufferDesc, CornResourceAllocator, CornResourceId}};
 use bevy::{
     camera::visibility::{VisibilityClass, add_visibility_class}, 
     ecs::{lifecycle::HookContext, world::DeferredWorld}, prelude::*, 
@@ -23,6 +23,20 @@ impl Default for CornField {
         Self::Manual(vec![])
     }
 }
+impl CornField {
+    pub fn instance_count(&self) -> Result<usize, CornFieldError> {
+        match self {
+            Self::Manual(instances) => {
+                let count = instances.len();
+                if count > u32::MAX as usize {
+                    return Err(CornFieldError::CountOverflow);
+                }
+                Ok(count)
+            }
+            Self::Generated(desc) => GenerationGrid::new(desc).map(|grid| grid.count as usize),
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Reflect)]
 pub struct FieldDesc {
     /// Distance from center to sides. Half of width and length;
@@ -38,61 +52,6 @@ pub struct FieldDesc {
     /// Seed used for instance generation
     pub seed: u32,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Reflect)]
-pub enum FieldSpacing {
-    /// Treated as Hex(v), or Rect(Vec2(v, v)) depending on the pipeline
-    Auto(f32),
-    /// Distance between adjacent corn stalks in hexagonal layout
-    Hex(f32),
-    /// X and Z distance between adjacent corn stalks in rectangular layout
-    Rect(Vec2),
-}
-impl Default for FieldSpacing {
-    fn default() -> Self {
-        Self::Auto(f32::INFINITY)
-    }
-}
-impl FieldSpacing {
-    pub fn as_rect(&self) -> Self {
-        match self {
-            Self::Rect(spacing) => Self::Rect(*spacing),
-            Self::Hex(radius) | Self::Auto(radius) => Self::Rect(Vec2::splat(*radius)),
-        }
-    }
-    pub fn as_hex(&self) -> Self {
-        match self {
-            Self::Rect(spacing) => Self::Hex(spacing.element_sum() * 0.5),
-            Self::Hex(radius) | Self::Auto(radius) => Self::Hex(*radius),
-        }
-    }
-    pub fn is_valid(&self) -> bool {
-        match self {
-            Self::Auto(radius) | Self::Hex(radius) => *radius > 0.0,
-            Self::Rect(Vec2 { x, y }) => *x > 0.0 && *y > 0.0,
-        }
-    }
-}
-impl CornField {
-    pub fn instance_count(&self) -> Result<usize, CornFieldError> {
-        match self {
-            Self::Manual(instances) => {
-                let count = instances.len();
-                if count > u32::MAX as usize {
-                    return Err(CornFieldError::CountOverflow);
-                }
-                Ok(count)
-            }
-            Self::Generated(desc) => GenerationGrid::new(
-                desc,
-                if matches!(desc.spacing, FieldSpacing::Hex(_)) {
-                    &crate::pipeline::CornLayout::Hexagonal
-                } else {
-                    &crate::pipeline::CornLayout::Rectangular
-                },
-            ).map(|grid| grid.count as usize),
-        }
-    }
-}
 impl Default for FieldDesc {
     fn default() -> Self {
         Self {
@@ -105,12 +64,62 @@ impl Default for FieldDesc {
         }
     }
 }
+impl FieldDesc {
+    pub fn is_valid(&self) -> bool{
+        self.spacing.is_valid() &&
+        self.half_extents.is_finite() &&
+        self.center.is_finite() &&
+        self.jitter.is_finite() && 
+        self.scale_range.is_finite()
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Reflect)]
+pub enum FieldSpacing {
+    /// Distance between adjacent corn stalks in hexagonal layout
+    Hex(f32),
+    /// X and Z distance between adjacent corn stalks in rectangular layout
+    Rect(Vec2),
+}
+impl Default for FieldSpacing {
+    fn default() -> Self {
+        Self::Hex(f32::INFINITY)
+    }
+}
+impl FieldSpacing {
+    pub fn as_rect(&self) -> Self {
+        match self {
+            Self::Rect(spacing) => Self::Rect(*spacing),
+            Self::Hex(radius) => Self::Rect(Vec2::splat(*radius)),
+        }
+    }
+    pub fn as_hex(&self) -> Self {
+        match self {
+            Self::Rect(spacing) => Self::Hex(spacing.element_sum() * 0.5),
+            Self::Hex(radius) => Self::Hex(*radius),
+        }
+    }
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Hex(radius) => !radius.is_nan() && *radius != 0.0,
+            Self::Rect(Vec2 { x, y }) => !x.is_nan() && *x != 0.0 && !y.is_nan() && *y != 0.0,
+        }
+    }
+    pub fn to_vec2(&self) -> Vec2{
+        match self{
+            Self::Hex(r) => Vec2::splat(*r),
+            Self::Rect(v) => *v
+        }
+    }
+}
 
 #[derive(Debug, Component)]
 #[component(on_discard=RenderCornField::unload)]
 pub enum RenderCornField{
     Manual(CornResourceId),
-    Generated(FieldDesc)
+    Generated{
+        desc: FieldDesc,
+        buffer: CornResourceId
+    }
 }
 impl RenderCornField{
     fn unload<'w>(mut world: DeferredWorld<'w>, HookContext{entity, ..}: HookContext) {
@@ -133,29 +142,36 @@ pub fn extract_corn_fields(
 ) {
     let mut values = Vec::with_capacity(*prev_length);
     for (entity, field) in &query {
-        match field{
-            CornField::Manual(data) => {
-                if let Ok(RenderCornField::Manual(buffer)) = prev.get(entity) {
-                    allocator.update_buffer_data(buffer, Box::new(data.clone()));
-                    prev.get_mut(entity).unwrap().set_changed();
-                } else {
-                    let buffer = allocator.allocate_buffer(CornBufferDesc::Data { 
-                        label: Some("Corn Field Manual Instance Data Buffer"), 
-                        data: Box::new(data.clone()),
-                        usage: BufferUsages::VERTEX | BufferUsages::STORAGE | BufferUsages::COPY_SRC
-                    });
-                    values.push((entity, RenderCornField::Manual(buffer)));
-                }
+        match (field, prev.get_mut(entity).map(|f| f.into_inner())){
+            (CornField::Manual(data), Ok(RenderCornField::Manual(buffer))) => {
+                allocator.update_buffer_data(buffer, Box::new(data.clone()));
             },
-            CornField::Generated(desc) => {
-                values.push((entity, RenderCornField::Generated(desc.clone())));
+            (CornField::Generated(new_desc), Ok(RenderCornField::Generated { desc, buffer })) => {
+                allocator.update_buffer_data(buffer, Box::new([GenerationUniform::new(new_desc)]));
+                *desc = *new_desc;
+            },
+            (CornField::Manual(data), _) => {
+                let buffer = allocator.allocate_buffer(CornBufferDesc::Data { 
+                    label: Some("Corn Field Manual Instance Data Buffer"), 
+                    data: Box::new(data.clone()),
+                    usage: BufferUsages::VERTEX | BufferUsages::STORAGE | BufferUsages::COPY_DST
+                });
+                values.push((entity, RenderCornField::Manual(buffer)));
+            },
+            (CornField::Generated(desc), _) => {
+                let buffer = allocator.allocate_buffer(CornBufferDesc::Data { 
+                    label: Some("Corn Field Generation Uniform Buffer"), 
+                    data: Box::new([GenerationUniform::new(desc)]),
+                    usage: BufferUsages::UNIFORM | BufferUsages::COPY_SRC | BufferUsages::COPY_DST
+                });
+                values.push((entity, RenderCornField::Generated { desc: desc.clone(), buffer }));
             }
         }
     }
     commands.try_insert_batch(values);
 }
 
-pub fn instal(app: &mut App){
+pub fn install(app: &mut App){
     app
         .register_type::<CornField>()
         .add_plugins(SyncComponentPlugin::<CornField>::default())

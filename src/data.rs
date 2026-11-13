@@ -1,9 +1,8 @@
 //! Code representations of Shaders and Shader Structs
 
-use bevy::{prelude::*, render::render_resource::ShaderType};
+use bevy::{mesh::VertexFormat, prelude::*, render::render_resource::ShaderType};
 use bytemuck::{Pod, Zeroable};
-
-use crate::{algorithms::GenerationGrid, field::FieldDesc, pipeline::CornLayout};
+use crate::{algorithms::GenerationGrid, field::FieldDesc};
 
 /// shader type holding generation information
 #[repr(C)]
@@ -15,8 +14,8 @@ pub struct GenerationUniform {
     pub origin: Vec4,
 }
 impl GenerationUniform {
-    pub fn new(desc: &FieldDesc, layout: &CornLayout) -> Self {
-        let grid = GenerationGrid::new(desc, layout).expect("validated during preparation");
+    pub fn new(desc: &FieldDesc) -> Self {
+        let grid = GenerationGrid::new(desc).expect("validated during preparation");
         Self {
             dimensions: UVec4::new(grid.columns, grid.odd_columns, grid.count, desc.seed),
             spacing_jitter: Vec4::new(grid.spacing.x, grid.spacing.y, desc.jitter, 0.),
@@ -43,6 +42,13 @@ pub struct CornData {
 }
 impl CornData {
     pub const BYTES: u64 = 32;
+    pub const ATTRIBUTES: [(VertexFormat, u64); 5] = [
+        (VertexFormat::Float32x3, 0),
+        (VertexFormat::Float32, 12),
+        (VertexFormat::Float32x2, 16),
+        (VertexFormat::Float32, 24),
+        (VertexFormat::Float32, 28)
+    ];
 }
 
 #[derive(Default, Clone, Copy, Pod, Zeroable, Debug, PartialEq, Reflect)]
@@ -134,12 +140,35 @@ impl CornMaterialUniform {
 /// Shader descriptions shared by allocation and pipeline specialization.
 pub mod shaders {
     use bevy::{
-        asset::{AssetPath, embedded_path},
-        prelude::*,
-        render::render_resource::*,
-        shader::ShaderDefVal,
+        asset::{AssetPath, embedded_path}, mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef, MissingVertexAttributeError, VertexAttributeDescriptor, VertexBufferLayout}, prelude::*, render::render_resource::*, shader::ShaderDefVal,
     };
+    use crate::data::CornData;
 
+    #[derive(Debug, Clone, Copy)]
+    pub enum ShaderDefs {
+        Generate { hexagonal: bool },
+        Cull,
+        Scan,
+        Draw { lod_debug: bool, vertex_generate: bool, instance_debug: bool },
+    }
+    impl From<ShaderDefs> for Vec<ShaderDefVal> {
+        fn from(value: ShaderDefs) -> Self {
+            match value {
+                ShaderDefs::Generate { hexagonal } => {
+                    vec![ShaderDefVal::Bool("HEXAGONAL".into(), hexagonal)]
+                }
+                ShaderDefs::Draw { lod_debug, vertex_generate, instance_debug } => {
+                    vec![
+                        ShaderDefVal::Bool("DEBUG_LOD_COLORS".into(), lod_debug),
+                        ShaderDefVal::Bool("VERTEX_GENERATION".into(), vertex_generate),
+                        ShaderDefVal::Bool("DEBUG_INSTANCE_COLORS".into(), instance_debug)
+                    ]
+                }
+                _ => vec![],
+            }
+        }
+    }
+    
     enum BindingTypes{
         Uniform(bool, u64),
         StorageRW(bool, u64),
@@ -159,7 +188,7 @@ pub mod shaders {
             }}
         }
     }
-    fn to_layout_desc<const N: usize>(name: &'static str, visibility: ShaderStages, entries: &[BindingTypes; N]) -> BindGroupLayoutDescriptor{
+    fn to_layout_desc(name: &'static str, visibility: ShaderStages, entries: &[BindingTypes]) -> BindGroupLayoutDescriptor{
         BindGroupLayoutDescriptor{
             label: format!("{}::layout", name).into(),
             entries: entries.iter().enumerate().map(|(i, entry)| {
@@ -168,21 +197,17 @@ pub mod shaders {
         }
     }
 
-    pub struct ShaderDesc<const M: usize, const COMPUTE_PASSES: usize = 1> {
+    pub struct ComputeShaderDesc<const BINDINGS: usize, const COMPUTE_PASSES: usize = 1> {
         pub name: &'static str,
         pub path: &'static str,
-        entries: [BindingTypes; M],
-        compute_pipelines: [(&'static str, bool); COMPUTE_PASSES], // use N as a nice trick to avoid 
+        entries: [BindingTypes; BINDINGS],
+        compute_pipelines: [(&'static str, bool); COMPUTE_PASSES], 
     }
-    impl<const M: usize, const N: usize> ShaderDesc<M, N> {
+    impl<const M: usize, const N: usize> ComputeShaderDesc<M, N> {
         pub fn get_layout_desc(&self) -> BindGroupLayoutDescriptor {
             to_layout_desc(
                 self.name, 
-                if N == 0 {
-                    ShaderStages::VERTEX_FRAGMENT
-                } else {
-                    ShaderStages::COMPUTE
-                },
+                ShaderStages::COMPUTE,
                 &self.entries
             )
         }
@@ -211,30 +236,7 @@ pub mod shaders {
         }
     }
     
-    pub enum ShaderDefs {
-        Generate { hexagonal: bool },
-        Cull,
-        Scan,
-        Draw { debug: bool, generate: bool },
-    }
-    impl From<ShaderDefs> for Vec<ShaderDefVal> {
-        fn from(value: ShaderDefs) -> Self {
-            match value {
-                ShaderDefs::Generate { hexagonal } => {
-                    vec![ShaderDefVal::Bool("HEXAGONAL".into(), hexagonal)]
-                }
-                ShaderDefs::Draw { debug, generate } => {
-                    vec![
-                        ShaderDefVal::Bool("DEBUG_LOD_COLORS".into(), debug),
-                        ShaderDefVal::Bool("VERTEX_GENERATION".into(), generate)
-                    ]
-                }
-                _ => vec![],
-            }
-        }
-    }
-    
-    pub const GENERATE_SHADER: ShaderDesc<2> = ShaderDesc {
+    pub const GENERATE_SHADER: ComputeShaderDesc<2> = ComputeShaderDesc {
         name: "corn_generate",
         path: "shaders/generate.wesl",
         entries: [
@@ -244,7 +246,7 @@ pub mod shaders {
         compute_pipelines: [("generate", false)],
     };
 
-    pub const CULL_SHADER: ShaderDesc<9, 3> = ShaderDesc {
+    pub const CULL_SHADER: ComputeShaderDesc<9, 3> = ComputeShaderDesc {
         name: "corn_cull",
         path: "shaders/cull.wesl",
         entries: [
@@ -261,7 +263,7 @@ pub mod shaders {
         compute_pipelines: [("vote", true), ("finalize", false), ("compact", false)],
     };
 
-    pub const SCAN_SHADER: ShaderDesc<3> = ShaderDesc {
+    pub const SCAN_SHADER: ComputeShaderDesc<3> = ComputeShaderDesc {
         name: "corn_scan",
         path: "shaders/scan.wesl",
         entries: [
@@ -272,10 +274,92 @@ pub mod shaders {
         compute_pipelines: [("scan", true)],
     };
 
-    pub const DRAW_SHADER: ShaderDesc<1, 0> = ShaderDesc {
+    pub struct RenderShaderDesc<const BINDINGS: usize, const V: usize, const I: usize> {
+        pub name: &'static str,
+        pub path: &'static str,
+        material_entries: fn(ShaderDefs)->Vec<BindingTypes>,
+        /// List of vertex buffer attributes, Assumed to use first V locations
+        vertex_layout: [MeshVertexAttribute; V],
+        /// Format, offset for instance buffer attributes, assumed to use locations V..V+I
+        instance_layout: [(VertexFormat, u64); I]
+    }
+    impl<const B: usize, const V: usize, const I: usize> RenderShaderDesc<B, V, I> {
+        pub fn get_material_layout_desc(&self, defs: ShaderDefs) -> BindGroupLayoutDescriptor {
+            to_layout_desc(
+                self.name, 
+                ShaderStages::VERTEX_FRAGMENT,
+                &(self.material_entries)(defs)
+            )
+        }
+        pub fn get_mesh_buffer_layout(&self, layout_ref: &MeshVertexBufferLayoutRef) -> Result<VertexBufferLayout, MissingVertexAttributeError>{
+            let layouts: Vec<VertexAttributeDescriptor> = self.vertex_layout.iter()
+                .enumerate()
+                .map(|(i, attr)| attr.at_shader_location(i as u32)).collect();
+            layout_ref.0.get_layout(&layouts)
+        }
+        pub fn get_instance_buffer_layout(&self) -> VertexBufferLayout{
+            VertexBufferLayout{
+                array_stride: CornData::BYTES,
+                step_mode: VertexStepMode::Instance,
+                attributes: CornData::ATTRIBUTES.iter()
+                    .copied()
+                    .enumerate()
+                    .map(|(i, (format, offset))| VertexAttribute { 
+                        format, offset, shader_location: i as u32
+                    })
+                    .collect()
+            }
+        }
+        pub fn get_render_pipeline_desc(
+            &self,
+            view_layout: BindGroupLayoutDescriptor,
+            mesh_layout: BindGroupLayoutDescriptor,
+            mesh_buffer_layout: VertexBufferLayout,
+            shader: Handle<Shader>,
+            defs: ShaderDefs,
+            primitive: PrimitiveState,
+            target: ColorTargetState,
+            multisample: MultisampleState,
+            depth_stencil: Option<DepthStencilState>
+        ) -> RenderPipelineDescriptor {
+            RenderPipelineDescriptor { 
+                label: Some(format!("{}::draw", self.name).into()), 
+                layout: vec![
+                    view_layout, // view layout
+                    self.get_material_layout_desc(defs), // material layout
+                    mesh_layout, // mesh layout
+                ], 
+                vertex: VertexState { 
+                    shader: shader.clone(), 
+                    shader_defs: defs.into(), 
+                    entry_point: None, 
+                    buffers: vec![
+                        mesh_buffer_layout,
+                        self.get_instance_buffer_layout()
+                    ]
+                }, 
+                primitive,
+                depth_stencil, 
+                multisample, 
+                fragment: Some(FragmentState { 
+                    shader, 
+                    shader_defs: defs.into(), 
+                    entry_point: None, 
+                    targets: vec![Some(target)] 
+                }), 
+                zero_initialize_workgroup_memory: false,
+                ..default()
+            }
+        }
+    }
+
+    pub const DRAW_SHADER: RenderShaderDesc<1, 1, 5> = RenderShaderDesc {
         name: "corn_material",
         path: "shaders/draw.wesl",
-        entries: [BindingTypes::Uniform(false, 16)],
-        compute_pipelines: [],
+        material_entries: |_| {
+            vec![BindingTypes::Uniform(false, 16)]
+        },
+        vertex_layout: [Mesh::ATTRIBUTE_POSITION],
+        instance_layout: CornData::ATTRIBUTES
     };
 }

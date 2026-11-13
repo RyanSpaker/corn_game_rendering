@@ -1,19 +1,12 @@
 //! Corn Rendering Pipeline
 use bevy::{
-    asset::AsAssetId,
-    mesh::MeshVertexBufferLayoutRef,
-    prelude::*,
-    render::{
-        GpuResourceAppExt, RenderApp,
-        render_asset::{PrepareAssetError, RenderAsset},
-        render_resource::*,
+    asset::AsAssetId, core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT, mesh::{MeshVertexBufferLayoutRef, VertexBufferLayout}, pbr::MeshPipelineKey, prelude::*, render::{
+        GpuResourceAppExt, RenderApp, render_asset::{PrepareAssetError, RenderAsset}, render_resource::*, renderer::{RenderAdapter, RenderDevice},
     },
 };
 
 use crate::{
-    CornFieldError,
-    data::shaders::*,
-    validation::{CornValidator, ValidatedRenderAssetPlugin},
+    data::{CornData, shaders::*}, validation::ValidatedRenderAssetPlugin,
 };
 
 #[derive(Component, Reflect, Debug, Clone)]
@@ -30,40 +23,25 @@ impl AsAssetId for CornPipeline {
 #[derive(Asset, Reflect, Debug, Clone, PartialEq, Eq, Hash, Default)]
 #[reflect(Clone)]
 pub struct CornPipelineConfig {
-    /// Layout of the instances
-    pub layout: CornLayout,
     /// Method used to generate instances
     pub generator: CornGenerator,
     /// Backend used for Instance generation
-    pub generation_backend: CornBackend,
-    /// Backend used for frustum culling and lod grouping
-    pub compact_backend: CornBackend,
-    /// Draw command used by the renderer
+    pub generation_backend: GenerationBackend,
+    /// Data path used by the render code
     pub draw_mode: CornDrawMode,
-}
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
-pub enum CornLayout {
-    /// Honeycomb Layout
-    Hexagonal,
-    /// Grid Layout
-    Rectangular,
-    /// No Specific Layout. Used for Manual Instance Specification
-    #[default]
-    None,
 }
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
 pub enum CornGenerator {
     /// Instances are generated once and stored in an instance buffer
     #[default]
     PreGenerated,
-    /// Instances are generated per frame
-    Procedural {
-        /// Whether to use a prepass as opposed to generating instances in the vertex shader
-        prepass: bool,
-    },
+    /// Instances are generated per frame in a prepass compute shader
+    ProceduralPrepass,
+    /// Instances are generated in the Vertex Stage and culled by sending vertices out of the frustum.
+    ProceduralVertex
 }
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
-pub enum CornBackend {
+pub enum GenerationBackend {
     #[default]
     Auto,
     /// Complete the async CPU routine on the render thread in the current frame.
@@ -75,41 +53,21 @@ pub enum CornBackend {
 }
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
 pub enum CornDrawMode {
-    /// Chooses best supported option, MultiDraw if gpu suppport allows, Direct otherwise
+    /// Chooses best supported option, Gpu multi, Gpu non multi, Cpu async, Cpu non async
     #[default]
     Auto,
-    /// multi_draw_indexed_indirect
-    MultiDraw,
-    /// draw_indexed_indirect
-    IndividualIndirect,
-    /// draw_indexed
-    Direct,
-}
-
-impl CornValidator for CornPipelineConfig {
-    fn internally_valid(&self) -> Result<(), crate::CornFieldError> {
-        // match layout and generator
-        match (self.layout, self.generator) {
-            (CornLayout::None, CornGenerator::Procedural { .. })
-            | (CornLayout::Rectangular, CornGenerator::Procedural { prepass: false }) => {
-                return Err(CornFieldError::GeneratorLayoutMismatch);
-            }
-            _ => {}
-        };
-        // match compaction backend with draw command
-        match (self.compact_backend, self.draw_mode) {
-            (
-                CornBackend::Cpu | CornBackend::CpuAsync,
-                CornDrawMode::IndividualIndirect | CornDrawMode::MultiDraw,
-            )
-            | (CornBackend::Gpu, CornDrawMode::Direct) => {
-                return Err(CornFieldError::CompactDrawModeMismatch);
-            }
-            _ => {}
-        };
-        Ok(())
+    /// Run prepasses on the cpu and upload data to gpu per frame.
+    Cpu{
+        /// Whether the prepass should be asynchronous across potentially multiple frames.
+        run_async: bool
+    },
+    /// Do work on the gpu
+    Gpu{
+        /// Whether to use multi_draw_indirect as opposed to individual_draw_indirect
+        multi_draw: bool
     }
 }
+
 impl RenderAsset for CornPipelineConfig {
     type SourceAsset = Self;
     type Param = ();
@@ -126,13 +84,12 @@ impl RenderAsset for CornPipelineConfig {
 /// Draw specialization is independent of generation and compaction backends.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DrawKey {
-    pub topology: PrimitiveTopology,
-    pub strip_index_format: Option<IndexFormat>,
-    pub msaa_samples: u32,
-    pub target_format: TextureFormat,
-    pub debug: bool,
+    // For View layout
+    pub mesh_key: MeshPipelineKey,
+    // Debug modes
+    pub lod_debug: bool,
     pub wireframe: bool,
-    pub vertex_generation: bool,
+    pub vertex_generate: bool,
     pub instance_debug: bool
 }
 
@@ -141,25 +98,22 @@ pub struct CornPipelineCache {
     pub generate_layout: BindGroupLayout,
     pub cull_layout: BindGroupLayout,
     pub scan_layout: BindGroupLayout,
-    pub draw_layout: BindGroupLayout,
+
     pub view_layout: BindGroupLayoutDescriptor,
     pub mesh_layout: BindGroupLayoutDescriptor,
+
     pub draw_shader: Handle<Shader>,
+
     pub generate_pipelines: [CachedComputePipelineId; 2],
     pub cull_pipelines: [CachedComputePipelineId; 3],
     pub scan_pipelines: CachedComputePipelineId,
 }
 impl FromWorld for CornPipelineCache {
     fn from_world(world: &mut World) -> Self {
-        use bevy::material::bind_group_layout_entries::{
-            BindGroupLayoutEntries, binding_types::uniform_buffer,
-        };
-        use bevy::pbr::MeshUniform;
-        use bevy::render::{renderer::RenderDevice, view::ViewUniform};
         let server = world.resource::<AssetServer>();
         let cache = world.resource::<PipelineCache>();
         let limits = world.resource::<RenderDevice>().limits();
-        let adapter = world.resource::<bevy::render::renderer::RenderAdapter>();
+        let adapter = world.resource::<RenderAdapter>();
         let compute = adapter
             .get_downlevel_capabilities()
             .flags
@@ -186,14 +140,7 @@ impl FromWorld for CornPipelineCache {
             } else {
                 BindGroupLayoutDescriptor::new("corn compute unavailable", &[])
             }),
-            draw_layout: DRAW_SHADER.get_bindgroup_layout(cache),
-            view_layout: BindGroupLayoutDescriptor::new(
-                "corn_view",
-                &BindGroupLayoutEntries::single(
-                    ShaderStages::VERTEX,
-                    uniform_buffer::<ViewUniform>(true),
-                ),
-            ),
+            
             mesh_layout: BindGroupLayoutDescriptor::new(
                 "corn_mesh",
                 &BindGroupLayoutEntries::sequential(
@@ -236,83 +183,43 @@ impl SpecializedMeshPipeline for CornPipelineCache {
         key: DrawKey,
         layout: &MeshVertexBufferLayoutRef,
     ) -> Result<RenderPipelineDescriptor, SpecializedMeshPipelineError> {
-        use bevy::mesh::{VertexBufferLayout, VertexFormat};
-        let defs = vec![
-            bevy::shader::ShaderDefVal::Bool("DEBUG_LOD_COLORS".into(), key.debug),
-            bevy::shader::ShaderDefVal::Bool("VERTEX_GENERATION".into(), key.vertex_generation),
-            bevy::shader::ShaderDefVal::Bool("DEBUG_INSTANCE_COLORS".into(), key.instance_debug),
-        ];
-        let instances = VertexBufferLayout {
-            array_stride: crate::data::CornData::BYTES,
-            step_mode: VertexStepMode::Instance,
-            attributes: [
-                (VertexFormat::Float32x3, 0),
-                (VertexFormat::Float32, 12),
-                (VertexFormat::Float32x2, 16),
-                (VertexFormat::Uint32, 24),
-                (VertexFormat::Uint32, 28),
-            ]
-            .into_iter()
-            .enumerate()
-            .map(|(i, (format, offset))| VertexAttribute {
-                format,
-                offset,
-                shader_location: i as u32 + 1,
-            })
-            .collect(),
-        };
-        Ok(RenderPipelineDescriptor {
-            label: Some("corn_draw".into()),
-            layout: vec![
-                self.view_layout.clone(),
-                self.mesh_layout.clone(),
-                DRAW_SHADER.get_layout_desc(),
-            ],
-            vertex: VertexState {
-                shader: self.draw_shader.clone(),
-                shader_defs: defs.clone(),
-                entry_point: Some("vertex".into()),
-                buffers: vec![
-                    layout
-                        .0
-                        .get_layout(&[Mesh::ATTRIBUTE_POSITION.at_shader_location(0)])?,
-                    instances,
-                ],
-            },
-            primitive: PrimitiveState {
-                topology: key.topology,
-                strip_index_format: key.strip_index_format,
+        let DrawKey { mesh_key, lod_debug, wireframe, vertex_generate, instance_debug } = key;
+        let defs = ShaderDefs::Draw { lod_debug, vertex_generate, instance_debug };
+        let mesh_buffer_layout = DRAW_SHADER.get_mesh_buffer_layout(layout)?;
+        Ok(DRAW_SHADER.get_render_pipeline_desc(
+            self.view_layout.clone(), 
+            self.mesh_layout.clone(), 
+            mesh_buffer_layout, 
+            self.draw_shader.clone(), 
+            defs, 
+            PrimitiveState {
+                topology: mesh_key.primitive_topology(),
+                strip_index_format: mesh_key.strip_index_format(),
                 cull_mode: None,
-                polygon_mode: if key.wireframe {
+                polygon_mode: if wireframe {
                     PolygonMode::Line
                 } else {
                     PolygonMode::Fill
                 },
                 ..default()
-            },
-            depth_stencil: Some(DepthStencilState {
-                format: bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT,
+            }, 
+            ColorTargetState {
+                format: mesh_key.target_format(),
+                blend: None,
+                write_mask: ColorWrites::ALL,
+            }, 
+            MultisampleState {
+                count: mesh_key.msaa_samples(),
+                ..default()
+            }, 
+            Some(DepthStencilState {
+                format: CORE_3D_DEPTH_FORMAT,
                 depth_write_enabled: Some(true),
                 depth_compare: Some(CompareFunction::GreaterEqual),
                 stencil: default(),
                 bias: default(),
-            }),
-            multisample: MultisampleState {
-                count: key.msaa_samples,
-                ..default()
-            },
-            fragment: Some(FragmentState {
-                shader: self.draw_shader.clone(),
-                shader_defs: defs,
-                entry_point: Some("fragment".into()),
-                targets: vec![Some(ColorTargetState {
-                    format: key.target_format,
-                    blend: None,
-                    write_mask: ColorWrites::ALL,
-                })],
-            }),
-            ..default()
-        })
+            })
+        ))
     }
 }
 
@@ -321,7 +228,6 @@ pub fn install(app: &mut App) {
         .register_type::<CornPipelineConfig>()
         .init_asset::<CornPipelineConfig>()
         .register_asset_reflect::<CornPipelineConfig>()
-        .add_plugins(ValidatedRenderAssetPlugin::<CornPipelineConfig>::default())
         .sub_app_mut(RenderApp)
         .init_resource::<SpecializedMeshPipelines<CornPipelineCache>>()
         .init_gpu_resource::<CornPipelineCache>();

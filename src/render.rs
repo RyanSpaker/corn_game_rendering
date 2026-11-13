@@ -1,7 +1,7 @@
 //! Corn's retained opaque phase, preparation stages, and Core3d compute prepass.
 use crate::{
     algorithms::{
-        GenerationGrid, MAX_INSTANCES, compact_instances, frustum_planes, generate_instances,
+        GenerationGrid, compact_instances, frustum_planes, generate_instances,
         transform_stretch,
     }, asset::{CornAsset, CornLOD, CornModel, PreparedCornAsset}, data::{CornData, CornIndirect, CullUniform, DrawFieldUniform, GenerationUniform, ScanUniform}, diagnostics::CornRenderSettings, field::{CornField, RenderCornField}, material::{CornMaterial, CornMaterialHandle, PreparedCornMaterial}, pipeline::{
         CornBackend, CornDrawMode, CornGenerator, CornLayout, CornPipeline, CornPipelineCache,
@@ -516,7 +516,6 @@ fn prepare_fields(
     cache: Res<CornPipelineCache>,
     device: Res<RenderDevice>,
     features: Res<SystemFeatures>,
-    settings: Res<CornRenderSettings>,
     mut allocator: ResMut<CornResourceAllocator>,
     mut next_revision: Local<u64>,
 ) {
@@ -538,13 +537,12 @@ fn prepare_fields(
         let resolved = resolve(config, &device, &features);
         let count = match &field.field {
             CornField::Manual(data) => u32::try_from(data.len()).ok(),
-            CornField::Generated(desc) => GenerationGrid::new(desc, &config.layout)
+            CornField::Generated(desc) => GenerationGrid::new(desc)
                 .ok()
                 .map(|grid| grid.count),
         };
         let Some(count) = count.filter(|&count| {
-            count <= settings.max_instances_per_field.min(MAX_INSTANCES)
-                && u64::from(count) * CornData::BYTES <= device.limits().max_buffer_size
+            u64::from(count) * CornData::BYTES <= device.limits().max_buffer_size
                 && ((!resolved.gpu_generation && !resolved.gpu_compaction)
                     || u64::from(count) * CornData::BYTES
                         <= u64::from(device.limits().max_storage_buffer_binding_size))
@@ -555,7 +553,7 @@ fn prepare_fields(
             continue;
         };
         let generation = match &field.field {
-            CornField::Generated(desc) => GenerationUniform::new(desc, &config.layout),
+            CornField::Generated(desc) => GenerationUniform::new(desc),
             _ => GenerationUniform::default(),
         };
         let draw_data = DrawFieldUniform {

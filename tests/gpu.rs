@@ -242,7 +242,7 @@ fn spawn_field(
         .spawn((
             CornField::Generated(FieldDesc {
                 half_extents: Vec2::splat(8.),
-                spacing: FieldSpacing::Auto(1.),
+                spacing: FieldSpacing::Rect(Vec2::splat(1.0)),
                 seed: 71,
                 jitter: 0.4,
                 ..default()
@@ -540,7 +540,7 @@ fn hex_procedural_and_scan_boundaries() {
         .entity_mut(entity)
         .insert(CornField::Generated(FieldDesc {
             half_extents: Vec2::new(32768., 0.),
-            spacing: FieldSpacing::Auto(1.),
+            spacing: FieldSpacing::Hex(1.),
             ..default()
         }));
     wait_ready(&mut app, entity, 2);
