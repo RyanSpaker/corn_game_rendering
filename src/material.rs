@@ -1,16 +1,24 @@
-use bevy::{
-    asset::AsAssetId, ecs::system::{SystemParamItem, lifetimeless::{SRes, SResMut}}, prelude::*, render::{
-        render_asset::{PrepareAssetError, RenderAsset}, render_resource::{AsBindGroupError, BufferUsages}
-    }
-};
 use crate::{
-    CornFieldError, data::CornMaterialUniform, pipeline::CornPipelineCache, resource_allocator::*, validation::{CornValidator, ValidatedRenderAssetPlugin}
+    CornFieldError, data::CornMaterialUniform, pipeline::CornPipelineCache, resource_allocator::*,
+    validation::CornValidator,
+};
+use bevy::{
+    asset::AsAssetId,
+    ecs::system::{
+        SystemParamItem,
+        lifetimeless::{SRes, SResMut},
+    },
+    prelude::*,
+    render::{
+        render_asset::{PrepareAssetError, RenderAsset, RenderAssetPlugin},
+        render_resource::BufferUsages,
+    },
 };
 
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component)]
 pub struct CornMaterialHandle(pub Handle<CornMaterial>);
-impl AsAssetId for CornMaterialHandle{
+impl AsAssetId for CornMaterialHandle {
     type Asset = CornMaterial;
     fn as_asset_id(&self) -> AssetId<Self::Asset> {
         self.0.id()
@@ -44,13 +52,13 @@ impl Default for CornMaterial {
             frustum_culling: true,
             debug_lod_colors: false,
             wireframe: false,
-            debug_instance_colors: false
+            debug_instance_colors: false,
         }
     }
 }
-impl CornValidator for CornMaterial{
+impl CornValidator for CornMaterial {
     fn internally_valid(&self) -> Result<(), CornFieldError> {
-        if !(self.max_distance >= 0.) || self.lod_distances.iter().any(|v| !(*v >= 0.)){
+        if !(self.max_distance >= 0.) || self.lod_distances.iter().any(|v| !(*v >= 0.)) {
             Err(CornFieldError::InvalidCutoffs)
         } else {
             Ok(())
@@ -60,7 +68,8 @@ impl CornValidator for CornMaterial{
 
 /// RenderApp version of a CornMaterial, holds the buffers, bindgroups, and pipeline controls
 #[derive(Debug, Clone)]
-pub struct PreparedCornMaterial{
+pub struct PreparedCornMaterial {
+    pub source: CornMaterial,
     pub cutoff_buffer: CornResourceId,
     pub uniform_buffer: CornResourceId,
     pub bindgroup: CornResourceId,
@@ -69,68 +78,65 @@ pub struct PreparedCornMaterial{
     pub frustum_culling: bool,
     pub debug_lod_colors: bool,
     pub debug_instance_colors: bool,
-    pub wireframe: bool
+    pub wireframe: bool,
 }
-impl RenderAsset for PreparedCornMaterial{
+impl RenderAsset for PreparedCornMaterial {
     type SourceAsset = CornMaterial;
-    type Param = (
-        SResMut<CornResourceAllocator>,
-        SRes<CornPipelineCache>
-    );
-    
+    type Param = (SResMut<CornResourceAllocator>, SRes<CornPipelineCache>);
+
     // vec4<f32> and array<f32, lod_count+1>
     fn byte_len(source_asset: &Self::SourceAsset) -> Option<usize> {
         Some(
-            size_of::<CornMaterialUniform>() +
-            size_of::<f32>()*(source_asset.lod_distances.len()+1)
+            size_of::<CornMaterialUniform>()
+                + size_of::<f32>() * (source_asset.lod_distances.len() + 1),
         )
     }
-    
+
     fn prepare_asset(
         source_asset: Self::SourceAsset,
         id: AssetId<Self::SourceAsset>,
-        (
-            allocator,
-            pipelines
-        ): &mut SystemParamItem<Self::Param>,
+        (allocator, pipelines): &mut SystemParamItem<Self::Param>,
         previous_asset: Option<&Self>,
     ) -> Result<Self, PrepareAssetError<Self::SourceAsset>> {
-        // Don't prepare if id is invalid, means it failed validation during extraction.
-        if id == AssetId::invalid() {return Err(PrepareAssetError::AsBindGroupError(AsBindGroupError::RetryNextUpdate));}
-        let CornMaterial { 
-            mut lod_distances, 
+        let source = source_asset.clone();
+        let CornMaterial {
+            mut lod_distances,
             max_distance,
-            color, 
-            frustum_culling, 
-            debug_lod_colors, 
-            wireframe ,
-            debug_instance_colors
+            color,
+            frustum_culling,
+            debug_lod_colors,
+            wireframe,
+            debug_instance_colors,
         } = source_asset;
         lod_distances.sort_by(f32::total_cmp);
         lod_distances.push(max_distance);
         let cutoff_count = lod_distances.len();
         let color = CornMaterialUniform::from(color);
-        let (cutoff_buffer, bindgroup, uniform_buffer) = if let Some(PreparedCornMaterial { 
-            cutoff_buffer, bindgroup, uniform_buffer, ..
-        }) = previous_asset{
+        let (cutoff_buffer, bindgroup, uniform_buffer) = if let Some(PreparedCornMaterial {
+            cutoff_buffer,
+            bindgroup,
+            uniform_buffer,
+            ..
+        }) = previous_asset
+        {
             allocator.update_buffer_data(cutoff_buffer, Box::new(lod_distances));
             allocator.update_buffer_data(uniform_buffer, Box::new([color]));
             (*cutoff_buffer, *bindgroup, *uniform_buffer)
         } else {
-            let cb = allocator.allocate_buffer(CornBufferDesc::Data { 
-                label: Some("CornMaterial Cutoff Buffer"), 
-                data: Box::new(lod_distances), 
-                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST 
+            let cb = allocator.allocate_buffer(CornBufferDesc::Data {
+                label: Some("CornMaterial Cutoff Buffer"),
+                data: Box::new(lod_distances),
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             });
-            let ub = allocator.allocate_buffer(CornBufferDesc::Data { 
-                label: Some("CornMaterial Uniform Buffer"), 
-                data: Box::new([color]), 
-                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST
+            let ub = allocator.allocate_buffer(CornBufferDesc::Data {
+                label: Some("CornMaterial Uniform Buffer"),
+                data: Box::new([color]),
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             });
             let bg = allocator.allocate_bindgroup(CornBindGroupDesc::new(
-                Some("CornMaterial BindGroup"), 
-                pipelines.draw_layout.clone(), 
-                vec![(0, CornBindGroupResource::ManagedBuffer(ub))]
+                Some("CornMaterial BindGroup"),
+                pipelines.material_layout.clone(),
+                vec![(0, CornBindGroupResource::ManagedBuffer(ub))],
             ));
             // Record ownership
             allocator.add_owned_buffers(id.untyped(), [cb, ub]);
@@ -138,7 +144,8 @@ impl RenderAsset for PreparedCornMaterial{
             (cb, bg, ub)
         };
 
-        Ok(Self{
+        Ok(Self {
+            source,
             cutoff_buffer,
             uniform_buffer,
             bindgroup,
@@ -146,7 +153,7 @@ impl RenderAsset for PreparedCornMaterial{
             debug_lod_colors,
             wireframe,
             cutoff_count,
-            debug_instance_colors
+            debug_instance_colors,
         })
     }
 
@@ -158,12 +165,11 @@ impl RenderAsset for PreparedCornMaterial{
     }
 }
 
-/// Adds CornMaterial functionality to the app. 
+/// Adds CornMaterial functionality to the app.
 pub fn install(app: &mut App) {
-    app
-        .register_type::<CornMaterial>()
+    app.register_type::<CornMaterial>()
         .register_type::<CornMaterialHandle>()
         .init_asset::<CornMaterial>()
         .register_asset_reflect::<CornMaterial>()
-        .add_plugins(ValidatedRenderAssetPlugin::<PreparedCornMaterial>::default());
+        .add_plugins(RenderAssetPlugin::<PreparedCornMaterial>::default());
 }

@@ -19,9 +19,10 @@ use corn_game_rendering::{
     data::{CornData, CornIndirect},
     material::PreparedCornMaterial,
     prelude::*,
-    render::{CornViewFields, ExtractedCornField, PendingCornQueues, StoredCornField},
+    render::{
+        CornViewFields, ExtractedCornField, InvalidCornField, PendingCornQueues, StoredCornField,
+    },
     resource_allocator::CornResourceAllocator,
-    validation::InvalidAssets,
 };
 fn buffer(device: &RenderDevice, label: &'static str, size: u64, usage: BufferUsages) -> Buffer {
     device.create_buffer(&BufferDescriptor {
@@ -225,10 +226,7 @@ fn spawn_field(
     let pipeline = app
         .world_mut()
         .resource_mut::<Assets<CornPipelineConfig>>()
-        .add(CornPipelineConfig {
-            layout: CornLayout::Rectangular,
-            ..default()
-        });
+        .add(CornPipelineConfig { ..default() });
     let material = app
         .world_mut()
         .resource_mut::<Assets<CornMaterial>>()
@@ -264,11 +262,7 @@ fn verify(app: &App, entity: Entity) {
         .resource::<RenderAssets<PreparedCornAsset>>()
         .get(field.model)
         .unwrap();
-    let config = world
-        .resource::<RenderAssets<CornPipelineConfig>>()
-        .get(field.pipeline)
-        .unwrap();
-    let source = bevy::tasks::block_on(generate_instances(&field.field, config.layout)).unwrap();
+    let source = bevy::tasks::block_on(generate_instances(&field.field)).unwrap();
     let bytes = read(app, allocator.get_buffer(&stored.source).unwrap());
     let actual: &[CornData] = bytemuck::cast_slice(&bytes);
     assert_eq!(actual.len(), source.len(), "entire source buffer generated");
@@ -280,7 +274,7 @@ fn verify(app: &App, entity: Entity) {
             stored.source,
             stored.count,
             stored.resolved,
-            world.get::<corn_game_rendering::field::RenderCornField>(entity),
+            &field.field,
             stored.generated
         );
         assert!((actual.offset - expected.offset).length() < 1e-3);
@@ -364,30 +358,29 @@ fn headless_pipeline_and_backend_changes() {
     );
     verify(&app, entity);
     verify_pixels(&app, cameras[0]);
-    for (generation, compaction, draw) in [
+    for (generation, draw) in [
         (
-            CornBackend::Gpu,
-            CornBackend::Gpu,
-            CornDrawMode::IndividualIndirect,
-        ),
-        (CornBackend::Cpu, CornBackend::Cpu, CornDrawMode::Direct),
-        (CornBackend::CpuAsync, CornBackend::Gpu, CornDrawMode::Auto),
-        (
-            CornBackend::Gpu,
-            CornBackend::CpuAsync,
-            CornDrawMode::Direct,
+            GenerationBackend::Gpu,
+            CornDrawMode::Gpu { multi_draw: false },
         ),
         (
-            CornBackend::CpuAsync,
-            CornBackend::CpuAsync,
-            CornDrawMode::Direct,
+            GenerationBackend::Cpu,
+            CornDrawMode::Cpu { run_async: false },
+        ),
+        (GenerationBackend::CpuAsync, CornDrawMode::Auto),
+        (
+            GenerationBackend::Gpu,
+            CornDrawMode::Cpu { run_async: true },
+        ),
+        (
+            GenerationBackend::CpuAsync,
+            CornDrawMode::Cpu { run_async: true },
         ),
     ] {
         {
             let mut configs = app.world_mut().resource_mut::<Assets<CornPipelineConfig>>();
             let mut config = configs.get_mut(&pipeline).unwrap();
             config.generation_backend = generation;
-            config.compact_backend = compaction;
             config.draw_mode = draw;
         }
         wait_ready(&mut app, entity, 2);
@@ -460,10 +453,13 @@ fn invalid_assets_retry_and_resource_cleanup() {
         app.update();
     }
     let world = app.sub_app(RenderApp).world();
+    assert!(world.get::<InvalidCornField>(render).is_some());
+    // Invalid source assets are still available in the render world.
     assert!(
         world
-            .resource::<InvalidAssets<PreparedCornMaterial>>()
-            .contains(material.id())
+            .resource::<RenderAssets<PreparedCornMaterial>>()
+            .get(material.id())
+            .is_some()
     );
     assert!(world.get::<StoredCornField>(render).is_none());
     assert!(world.resource::<CornViewFields>().is_empty());
@@ -512,12 +508,14 @@ fn hex_procedural_and_scan_boundaries() {
     let mut app = app();
     cameras(&mut app);
     let (entity, pipeline, _, _) = spawn_field(&mut app);
-    for prepass in [true, false] {
+    for generator in [
+        CornGenerator::PreGenerated,
+        CornGenerator::ProceduralPrepass,
+    ] {
         {
             let mut configs = app.world_mut().resource_mut::<Assets<CornPipelineConfig>>();
             let mut config = configs.get_mut(&pipeline).unwrap();
-            config.layout = CornLayout::Hexagonal;
-            config.generator = CornGenerator::Procedural { prepass };
+            config.generator = generator;
         }
         app.world_mut()
             .entity_mut(entity)
@@ -533,7 +531,6 @@ fn hex_procedural_and_scan_boundaries() {
     {
         let mut configs = app.world_mut().resource_mut::<Assets<CornPipelineConfig>>();
         let mut config = configs.get_mut(&pipeline).unwrap();
-        config.layout = CornLayout::Rectangular;
         config.generator = CornGenerator::PreGenerated;
     }
     app.world_mut()
@@ -583,13 +580,15 @@ fn delayed_material_manual_resize_and_camera_removal() {
     wait_ready(&mut app, entity, 2);
     verify(&app, entity);
     // Uploading manual data must survive changes in length and generation mode.
-    for backend in [CornBackend::Gpu, CornBackend::Cpu, CornBackend::CpuAsync] {
+    for draw in [
+        CornDrawMode::Gpu { multi_draw: true },
+        CornDrawMode::Cpu { run_async: false },
+        CornDrawMode::Cpu { run_async: true },
+    ] {
         {
             let mut configs = app.world_mut().resource_mut::<Assets<CornPipelineConfig>>();
             let mut config = configs.get_mut(&pipeline).unwrap();
-            config.layout = CornLayout::None;
-            config.compact_backend = backend;
-            config.draw_mode = CornDrawMode::Auto;
+            config.draw_mode = draw;
         }
         for count in [3, 513, 1] {
             let instances = (0..count)
@@ -925,7 +924,7 @@ fn frustum_culling_selects_known_instances_after_camera_moves() {
         .resource_mut::<Assets<CornPipelineConfig>>()
         .get_mut(&pipeline)
         .unwrap()
-        .layout = CornLayout::None;
+        .draw_mode = CornDrawMode::Auto;
     let positions = [
         Vec3::ZERO,
         Vec3::Z * 20.,
@@ -1016,7 +1015,7 @@ fn loaded_model_renders_each_lod() {
         .resource_mut::<Assets<CornPipelineConfig>>()
         .get_mut(&pipeline)
         .unwrap()
-        .layout = CornLayout::None;
+        .draw_mode = CornDrawMode::Auto;
     wait_ready(&mut app, field, 1);
     let lod_count = app
         .world()
@@ -1051,7 +1050,7 @@ fn indirect_draws_render_large_late_lods() {
         .resource_mut::<Assets<CornPipelineConfig>>()
         .get_mut(&pipeline)
         .unwrap()
-        .layout = CornLayout::None;
+        .draw_mode = CornDrawMode::Auto;
     app.world_mut()
         .resource_mut::<Assets<CornMaterial>>()
         .get_mut(&material)
@@ -1073,4 +1072,179 @@ fn indirect_draws_render_large_late_lods() {
         verify(&app, field);
         verify_pixels(&app, camera);
     }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn changed_fields_validate_before_queue_and_recover() {
+    use bevy::{core_pipeline::core_3d::Opaque3d, render::render_phase::ViewBinnedRenderPhases};
+    use corn_game_rendering::render::CornPrepassPhases;
+    let mut app = app();
+    cameras(&mut app);
+    let (field, pipeline, _, _) = spawn_field(&mut app);
+    wait_ready(&mut app, field, 2);
+    let render = app.world().get::<RenderEntity>(field).unwrap().id();
+    let valid = app.world().get::<CornField>(field).unwrap().clone();
+    for invalid in [
+        FieldDesc {
+            spacing: FieldSpacing::Hex(0.),
+            ..default()
+        },
+        FieldDesc {
+            half_extents: Vec2::splat(f32::MAX),
+            spacing: FieldSpacing::Hex(1.),
+            ..default()
+        },
+    ] {
+        app.world_mut()
+            .entity_mut(field)
+            .insert(CornField::Generated(invalid));
+        for _ in 0..4 {
+            app.update();
+        }
+        let world = app.sub_app(RenderApp).world();
+        // The original invalid description reaches the render world intact.
+        assert_eq!(
+            world.get::<ExtractedCornField>(render).unwrap().field,
+            CornField::Generated(invalid)
+        );
+        assert!(world.get::<InvalidCornField>(render).is_some());
+        assert!(world.get::<StoredCornField>(render).is_none());
+        assert!(world.resource::<CornViewFields>().is_empty());
+        let phases = world.resource::<CornPrepassPhases>();
+        assert!(phases.generation.values().all(Vec::is_empty));
+        assert!(phases.culling.values().all(Vec::is_empty));
+        assert!(
+            world
+                .resource::<ViewBinnedRenderPhases<Opaque3d>>()
+                .values()
+                .all(|phase| {
+                    phase.non_mesh_items.values().all(|bin| {
+                        !bin.entities
+                            .contains_key(&bevy::render::sync_world::MainEntity::from(field))
+                    })
+                })
+        );
+        app.world_mut().entity_mut(field).insert(valid.clone());
+        wait_ready(&mut app, field, 2);
+    }
+    app.world_mut()
+        .resource_mut::<Assets<CornPipelineConfig>>()
+        .get_mut(&pipeline)
+        .unwrap()
+        .generator = CornGenerator::ProceduralVertex;
+    for _ in 0..4 {
+        app.update();
+    }
+    assert!(matches!(
+        app.sub_app(RenderApp)
+            .world()
+            .get::<InvalidCornField>(render),
+        Some(InvalidCornField(
+            corn_game_rendering::CornFieldError::UnsupportedVertexGeneration
+        ))
+    ));
+    app.world_mut()
+        .resource_mut::<Assets<CornPipelineConfig>>()
+        .get_mut(&pipeline)
+        .unwrap()
+        .generator = CornGenerator::PreGenerated;
+    wait_ready(&mut app, field, 2);
+    app.world_mut().entity_mut(field).remove::<CornField>();
+    for _ in 0..4 {
+        app.update();
+    }
+    assert!(
+        app.sub_app(RenderApp)
+            .world()
+            .get::<StoredCornField>(render)
+            .is_none()
+    );
+    assert!(
+        app.sub_app(RenderApp)
+            .world()
+            .resource::<CornViewFields>()
+            .is_empty()
+    );
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn pbr_lighting_and_draw_variants() {
+    let mut app = app();
+    let cameras = cameras(&mut app);
+    app.world_mut().despawn(cameras[1]);
+    let camera = cameras[0];
+    let (field, _, material, model) = spawn_field(&mut app);
+    app.world_mut()
+        .resource_mut::<GlobalAmbientLight>()
+        .brightness = 0.;
+    let light = app
+        .world_mut()
+        .spawn((
+            DirectionalLight {
+                illuminance: 0.,
+                ..default()
+            },
+            Transform::default().looking_to(Vec3::new(0.3, -1., -0.5), Vec3::Y),
+        ))
+        .id();
+    wait_ready(&mut app, field, 1);
+    let dark = read_pixels(&app, camera);
+    app.world_mut()
+        .get_mut::<DirectionalLight>(light)
+        .unwrap()
+        .illuminance = 20_000.;
+    for _ in 0..8 {
+        app.update();
+    }
+    let lit = read_pixels(&app, camera);
+    assert!(
+        lit.iter()
+            .zip(&dark)
+            .filter(|(a, b)| **a > b.saturating_add(10))
+            .count()
+            > 20,
+        "corn must respond to the PBR directional light"
+    );
+    verify_pixels(&app, camera);
+    for (lod, instance, msaa) in [
+        (true, false, Msaa::Off),
+        (false, true, Msaa::Sample4),
+        (false, false, Msaa::Off),
+    ] {
+        {
+            let mut materials = app.world_mut().resource_mut::<Assets<CornMaterial>>();
+            let mut material = materials.get_mut(&material).unwrap();
+            material.debug_lod_colors = lod;
+            material.debug_instance_colors = instance;
+        }
+        app.world_mut().entity_mut(camera).insert(msaa);
+        wait_ready(&mut app, field, 1);
+        let pixels = read_pixels(&app, camera);
+        assert_ne!(pixels, dark, "each draw variant must compile and render");
+    }
+    // The shader also supports imported meshes without vertex normals.
+    let mesh = app
+        .world()
+        .resource::<Assets<CornAsset>>()
+        .get(&model)
+        .unwrap()
+        .mesh
+        .clone();
+    let mut geometry = app
+        .world()
+        .resource::<Assets<Mesh>>()
+        .get(&mesh)
+        .unwrap()
+        .clone();
+    geometry.remove_attribute(Mesh::ATTRIBUTE_NORMAL);
+    let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(geometry);
+    app.world_mut()
+        .resource_mut::<Assets<CornAsset>>()
+        .get_mut(&model)
+        .unwrap()
+        .mesh = mesh;
+    wait_ready(&mut app, field, 1);
+    verify_pixels(&app, camera);
 }

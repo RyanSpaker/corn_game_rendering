@@ -1,6 +1,2 @@
-- System that sets CornModel components as changed when underlying Corn Model Asset changes
-- Auto Compute and add AaBb component to corn fields computed using Mesh and field descriptor
-- Should changes to CornField cause respecialiations through DirtySpecializations?
-- How should buffer -> bindgroup dependencies be handles when buffers are deallocated. (For instance, a corn field becomes invalid, its instance buffer is destroyed, thus the prepass bindgroups need to also be destroyed.)
-- Improve the CornField type. Make a better decision about how to handle ownership of layout. Maybe pipeline should not have layout?
-- Analyze init_gpu_resource, and ensure rendering works on device recovery
+- Implement `CornGenerator::ProceduralVertex` with a separate pipeline; the current draw shader only consumes prepared instances.
+- Analyze GPU resource recovery and ensure rendering works after device loss.

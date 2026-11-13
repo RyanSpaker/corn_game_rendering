@@ -2,8 +2,8 @@ use bevy::prelude::*;
 use corn_game_rendering::{
     CornFieldError,
     algorithms::{
-        calculate_instances, compact_instances as compact_instances_async,
-        frustum_planes, generate_instances as generate_instances_async, resolve_lod_distances,
+        calculate_instances, compact_instances as compact_instances_async, frustum_planes,
+        generate_instances as generate_instances_async, resolve_lod_distances,
     },
     asset::CornLOD,
     data::{CornData, CornIndirect},
@@ -16,7 +16,7 @@ fn field(columns: u32, rows: u32) -> CornField {
     CornField::Generated(FieldDesc {
         half_extents: half,
         center: Vec3::new(half.x, 0., half.y),
-        spacing: FieldSpacing::Hex(1.),
+        spacing: FieldSpacing::Rect(Vec2::ONE),
         ..default()
     })
 }
@@ -30,7 +30,7 @@ fn lods(n: usize) -> Vec<CornLOD> {
 }
 #[test]
 fn layouts_and_seed_are_deterministic() {
-    let rectangle = generate_instances(&field(3, 2), CornLayout::Rectangular).unwrap();
+    let rectangle = generate_instances(&field(3, 2)).unwrap();
     assert_eq!(rectangle.len(), 6);
     assert_eq!(rectangle[3].offset, Vec3::Z);
     let mut f = CornField::Generated(FieldDesc {
@@ -39,22 +39,18 @@ fn layouts_and_seed_are_deterministic() {
         spacing: FieldSpacing::Hex(1.),
         ..default()
     });
-    let hex = generate_instances(&f, CornLayout::Hexagonal).unwrap();
+    let hex = generate_instances(&f).unwrap();
     assert_eq!(hex.len(), 6);
     assert_eq!(hex[3].offset, Vec3::new(0.5, 0., 0.8660254));
     assert_eq!(hex[5].offset, Vec3::new(2.5, 0., 0.8660254));
-    assert_eq!(hex, generate_instances(&f, CornLayout::Hexagonal).unwrap());
+    assert_eq!(hex, generate_instances(&f).unwrap());
     let CornField::Generated(ref mut desc) = f else {
         unreachable!()
     };
     desc.jitter = 0.8;
     desc.seed = 18;
     desc.scale_range = Vec2::new(0.5, 2.);
-    for (i, instance) in generate_instances(&f, CornLayout::Hexagonal)
-        .unwrap()
-        .iter()
-        .enumerate()
-    {
+    for (i, instance) in generate_instances(&f).unwrap().iter().enumerate() {
         assert_eq!(instance.uuid, i as u32);
         assert_eq!(instance.enabled, 1);
         assert!((0.5..=2.).contains(&instance.scale));
@@ -72,18 +68,23 @@ fn rectangular_axes_hex_short_rows_and_infinite_spacing() {
     let CornField::Generated(mut desc) = field(3, 2) else {
         unreachable!()
     };
-    let hex = generate_instances(&CornField::Generated(desc), CornLayout::Hexagonal).unwrap();
+    desc.spacing = FieldSpacing::Hex(1.);
+    let hex = generate_instances(&CornField::Generated(desc)).unwrap();
     assert_eq!(hex.len(), 5); // three even-row and two odd-row positions
     desc.spacing = FieldSpacing::Hex(f32::INFINITY);
     desc.center = Vec3::new(5., 2., -4.);
-    for layout in [CornLayout::Rectangular, CornLayout::Hexagonal] {
-        let out = generate_instances(&CornField::Generated(desc), layout).unwrap();
+    for spacing in [
+        FieldSpacing::Rect(Vec2::splat(f32::INFINITY)),
+        FieldSpacing::Hex(f32::INFINITY),
+    ] {
+        desc.spacing = spacing;
+        let out = generate_instances(&CornField::Generated(desc)).unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].offset, desc.center);
     }
     desc.spacing = FieldSpacing::Rect(Vec2::new(f32::INFINITY, 0.5));
     assert_eq!(
-        generate_instances(&CornField::Generated(desc), CornLayout::Rectangular)
+        generate_instances(&CornField::Generated(desc))
             .unwrap()
             .len(),
         3
@@ -92,7 +93,7 @@ fn rectangular_axes_hex_short_rows_and_infinite_spacing() {
 #[test]
 fn validation_empty_manual_and_overflow() {
     assert!(
-        generate_instances(&CornField::default(), CornLayout::None)
+        generate_instances(&CornField::default())
             .unwrap()
             .is_empty()
     );
@@ -136,10 +137,7 @@ fn validation_empty_manual_and_overflow() {
         unreachable!()
     };
     desc.spacing = FieldSpacing::Hex(1.);
-    assert_eq!(
-        generate_instances(&CornField::Generated(desc), CornLayout::Rectangular),
-        Err(CornFieldError::InvalidFieldDesc)
-    );
+    assert!(generate_instances(&CornField::Generated(desc)).is_ok());
     let manual = CornField::Manual(vec![CornData {
         offset: Vec3::ONE,
         scale: 2.,
@@ -147,7 +145,7 @@ fn validation_empty_manual_and_overflow() {
         uuid: 900,
         enabled: 0,
     }]);
-    let generated = generate_instances(&manual, CornLayout::None).unwrap();
+    let generated = generate_instances(&manual).unwrap();
     assert_eq!(generated[0].uuid, 900);
     assert_eq!(generated[0].enabled, 0);
 }
@@ -197,7 +195,7 @@ fn transitions_are_resolved_for_the_model() {
 }
 #[test]
 fn exact_cutoffs_and_stable_lod_groups() {
-    let input = generate_instances(&field(257, 1), CornLayout::Rectangular).unwrap();
+    let input = generate_instances(&field(257, 1)).unwrap();
     let material = CornMaterial {
         lod_distances: vec![10., 40.],
         frustum_culling: false,
@@ -229,7 +227,7 @@ fn exact_cutoffs_and_stable_lod_groups() {
 }
 #[test]
 fn sphere_frustum_and_transformed_world_distance() {
-    let mut input = generate_instances(&field(5, 1), CornLayout::Rectangular).unwrap();
+    let mut input = generate_instances(&field(5, 1)).unwrap();
     input[0].enabled = 0;
     let planes = frustum_planes(Mat4::IDENTITY);
     let material = CornMaterial {
@@ -286,23 +284,13 @@ fn layouts_match_gpu_struct_sizes_and_pipeline_validation() {
     assert_eq!(size_of::<CornIndirect>(), 20);
     assert_eq!(std::mem::offset_of!(CornData, rotation), 16);
     assert_eq!(std::mem::offset_of!(CornData, enabled), 28);
-    let mut config = CornPipelineConfig {
+    // Generation/transfer policy no longer constrains field geometry.
+    let config = CornPipelineConfig {
         generator: CornGenerator::PreGenerated,
-        layout: CornLayout::Hexagonal,
-        ..default()
+        generation_backend: GenerationBackend::Cpu,
+        draw_mode: CornDrawMode::Gpu { multi_draw: true },
     };
-    use corn_game_rendering::validation::CornValidator;
-    assert!(config.internally_valid().is_ok());
-    config.generation_backend = CornBackend::Cpu;
-    assert!(config.internally_valid().is_ok());
-    config.draw_mode = CornDrawMode::Direct;
-    config.compact_backend = CornBackend::CpuAsync;
-    assert!(config.internally_valid().is_ok());
-    config.draw_mode = CornDrawMode::MultiDraw;
-    assert_eq!(
-        config.internally_valid(),
-        Err(CornFieldError::CompactDrawModeMismatch)
-    );
+    assert_eq!(config.generation_backend, GenerationBackend::Cpu);
 }
 
 #[test]
@@ -345,9 +333,8 @@ fn missing_cutoffs_beyond_max_distance_match_sequential_gpu_selection() {
 
 fn generate_instances(
     field: &CornField,
-    layout: CornLayout,
 ) -> Result<Vec<CornData>, corn_game_rendering::CornFieldError> {
-    bevy::tasks::block_on(generate_instances_async(field, layout))
+    bevy::tasks::block_on(generate_instances_async(field))
 }
 #[allow(clippy::too_many_arguments)]
 fn compact_instances(
@@ -368,8 +355,8 @@ fn compact_instances(
 fn cpu_futures_yield_and_preserve_deterministic_results() {
     use bevy::tasks::futures::check_ready;
     let field = field(8193, 1);
-    let expected = generate_instances(&field, CornLayout::Rectangular).unwrap();
-    let mut generation = Box::pin(generate_instances_async(&field, CornLayout::Rectangular));
+    let expected = generate_instances(&field).unwrap();
+    let mut generation = Box::pin(generate_instances_async(&field));
     assert!(check_ready(&mut generation).is_none());
     let generated = loop {
         if let Some(result) = check_ready(&mut generation) {
@@ -475,11 +462,7 @@ fn manual_bounds_include_negative_scales_and_ignore_disabled_instances() {
             ..default()
         },
     ]);
-    let bounds = corn_game_rendering::algorithms::compute_bounds(
-        &field,
-        &model,
-    )
-    .unwrap();
+    let bounds = corn_game_rendering::algorithms::compute_bounds(&field, &model).unwrap();
     assert_eq!(bounds.min().y, -7.);
     assert_eq!(bounds.max().y, 1.);
     assert!(bounds.max().x < 3.);

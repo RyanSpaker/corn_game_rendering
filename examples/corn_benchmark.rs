@@ -37,29 +37,27 @@ fn setup(
         .find_map(|s| s.strip_prefix("--side=").and_then(|s| s.parse().ok()))
         .unwrap_or(512);
 
-    let cpu = backend(&args, "", CornBackend::Auto);
+    let cpu = backend(&args, "", GenerationBackend::Auto);
     let generation_backend = backend(&args, "gen-", cpu);
     let compact_backend = backend(&args, "comp-", cpu);
     let hex = args.iter().any(|a| a == "--hex");
     let indiv = args.iter().any(|a| a == "--individual");
 
     let config = CornPipelineConfig {
-        layout: if hex {
-            CornLayout::Hexagonal
-        } else {
-            CornLayout::Rectangular
-        },
         generator: CornGenerator::PreGenerated,
         generation_backend,
-        compact_backend,
         draw_mode: if args.iter().any(|a| a == "--direct")
-            || matches!(compact_backend, CornBackend::Cpu | CornBackend::CpuAsync)
-        {
-            CornDrawMode::Direct
+            || matches!(
+                compact_backend,
+                GenerationBackend::Cpu | GenerationBackend::CpuAsync
+            ) {
+            CornDrawMode::Cpu {
+                run_async: compact_backend == GenerationBackend::CpuAsync,
+            }
         } else if indiv {
-            CornDrawMode::IndividualIndirect
+            CornDrawMode::Gpu { multi_draw: false }
         } else {
-            CornDrawMode::MultiDraw
+            CornDrawMode::Gpu { multi_draw: true }
         },
     };
     commands.spawn((
@@ -80,6 +78,10 @@ fn setup(
         })),
     ));
     commands.spawn((
+        DirectionalLight::default(),
+        Transform::default().looking_to(Vec3::new(1., -1., -1.), Vec3::Y),
+    ));
+    commands.spawn((
         Camera3d::default(),
         Transform::from_xyz(side as f32 * 0.5, 6., side as f32 * 0.5)
             .looking_to(Vec3::new(0., -0.1, -1.), Vec3::Y),
@@ -92,11 +94,11 @@ fn toggle_logging(keys: Res<ButtonInput<KeyCode>>, mut settings: ResMut<CornRend
     }
 }
 
-fn backend(args: &[String], prefix: &str, fallback: CornBackend) -> CornBackend {
+fn backend(args: &[String], prefix: &str, fallback: GenerationBackend) -> GenerationBackend {
     for (flag, backend) in [
-        ("cpu-async", CornBackend::CpuAsync),
-        ("cpu", CornBackend::Cpu),
-        ("gpu", CornBackend::Gpu),
+        ("cpu-async", GenerationBackend::CpuAsync),
+        ("cpu", GenerationBackend::Cpu),
+        ("gpu", GenerationBackend::Gpu),
     ] {
         if args.iter().any(|arg| *arg == format!("--{prefix}{flag}")) {
             return backend;

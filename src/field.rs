@@ -1,15 +1,15 @@
 //! Main-world API and deterministic stage-one reference algorithms.
-use crate::{CornFieldError, algorithms::GenerationGrid, data::{CornData, GenerationUniform}, resource_allocator::{CornBufferDesc, CornResourceAllocator, CornResourceId}};
+use crate::{CornFieldError, algorithms::GenerationGrid, data::CornData};
 use bevy::{
-    camera::visibility::{VisibilityClass, add_visibility_class}, 
-    ecs::{lifecycle::HookContext, world::DeferredWorld}, prelude::*, 
-    render::{Extract, RenderApp, render_resource::BufferUsages, sync_component::{SyncComponent, SyncComponentPlugin}, sync_world::RenderEntity}
+    camera::visibility::{VisibilityClass, add_visibility_class},
+    prelude::*,
+    render::sync_component::{SyncComponent, SyncComponentPlugin},
 };
 
 /// Corn Field Description Component
 /// - Describes how instances are positioned
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component)] 
+#[reflect(Component)]
 #[component(on_add = add_visibility_class::<CornField>)]
 #[require(Transform, Visibility, VisibilityClass)]
 pub enum CornField {
@@ -43,7 +43,7 @@ pub struct FieldDesc {
     pub half_extents: Vec2,
     /// Offset from entity location to use as the center of the corn field
     pub center: Vec3,
-    /// Distance between corn stalks, must match pipeline layout. Must be >0.0, infinity means single corn stalk on a dimension.
+    /// Distance between corn stalks, Must be >0.0, infinity means single corn stalk on a dimension.
     pub spacing: FieldSpacing,
     /// Fraction of spacing used for independent X/Z position jitter (0..=1).
     pub jitter: f32,
@@ -65,12 +65,16 @@ impl Default for FieldDesc {
     }
 }
 impl FieldDesc {
-    pub fn is_valid(&self) -> bool{
-        self.spacing.is_valid() &&
-        self.half_extents.is_finite() &&
-        self.center.is_finite() &&
-        self.jitter.is_finite() && 
-        self.scale_range.is_finite()
+    pub fn is_valid(&self) -> bool {
+        self.spacing.is_valid()
+            && self.half_extents.is_finite()
+            && self.center.is_finite()
+            && self.jitter.is_finite()
+            && self.scale_range.is_finite()
+            && self.half_extents.cmpge(Vec2::ZERO).all()
+            && (0.0..=1.0).contains(&self.jitter)
+            && self.scale_range.x > 0.0
+            && self.scale_range.y >= self.scale_range.x
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Reflect)]
@@ -100,82 +104,23 @@ impl FieldSpacing {
     }
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::Hex(radius) => !radius.is_nan() && *radius != 0.0,
-            Self::Rect(Vec2 { x, y }) => !x.is_nan() && *x != 0.0 && !y.is_nan() && *y != 0.0,
+            Self::Hex(radius) => *radius > 0.0,
+            Self::Rect(Vec2 { x, y }) => *x > 0.0 && *y > 0.0,
         }
     }
-    pub fn to_vec2(&self) -> Vec2{
-        match self{
+    pub fn to_vec2(&self) -> Vec2 {
+        match self {
             Self::Hex(r) => Vec2::splat(*r),
-            Self::Rect(v) => *v
+            Self::Rect(v) => *v,
         }
     }
 }
 
-#[derive(Debug, Component)]
-#[component(on_discard=RenderCornField::unload)]
-pub enum RenderCornField{
-    Manual(CornResourceId),
-    Generated{
-        desc: FieldDesc,
-        buffer: CornResourceId
-    }
-}
-impl RenderCornField{
-    fn unload<'w>(mut world: DeferredWorld<'w>, HookContext{entity, ..}: HookContext) {
-        let Some(Self::Manual(buffer)) = world.entity(entity).get::<Self>() else {return;};
-        let buffer = *buffer;
-        let mut allocator = world.resource_mut::<CornResourceAllocator>();
-        allocator.deallocate_buffer(&buffer);
-    }
+impl SyncComponent for CornField {
+    type Target = crate::render::ExtractedCornField;
 }
 
-impl SyncComponent for CornField{
-    type Target = RenderCornField;
+pub fn install(app: &mut App) {
+    app.register_type::<CornField>()
+        .add_plugins(SyncComponentPlugin::<CornField>::default());
 }
-pub fn extract_corn_fields(
-    mut commands: Commands,
-    query: Extract<Query<(RenderEntity, &CornField), Changed<CornField>>>,
-    mut prev: Query<&mut RenderCornField>,
-    mut allocator: ResMut<CornResourceAllocator>,
-    prev_length: Local<usize>
-) {
-    let mut values = Vec::with_capacity(*prev_length);
-    for (entity, field) in &query {
-        match (field, prev.get_mut(entity).map(|f| f.into_inner())){
-            (CornField::Manual(data), Ok(RenderCornField::Manual(buffer))) => {
-                allocator.update_buffer_data(buffer, Box::new(data.clone()));
-            },
-            (CornField::Generated(new_desc), Ok(RenderCornField::Generated { desc, buffer })) => {
-                allocator.update_buffer_data(buffer, Box::new([GenerationUniform::new(new_desc)]));
-                *desc = *new_desc;
-            },
-            (CornField::Manual(data), _) => {
-                let buffer = allocator.allocate_buffer(CornBufferDesc::Data { 
-                    label: Some("Corn Field Manual Instance Data Buffer"), 
-                    data: Box::new(data.clone()),
-                    usage: BufferUsages::VERTEX | BufferUsages::STORAGE | BufferUsages::COPY_DST
-                });
-                values.push((entity, RenderCornField::Manual(buffer)));
-            },
-            (CornField::Generated(desc), _) => {
-                let buffer = allocator.allocate_buffer(CornBufferDesc::Data { 
-                    label: Some("Corn Field Generation Uniform Buffer"), 
-                    data: Box::new([GenerationUniform::new(desc)]),
-                    usage: BufferUsages::UNIFORM | BufferUsages::COPY_SRC | BufferUsages::COPY_DST
-                });
-                values.push((entity, RenderCornField::Generated { desc: desc.clone(), buffer }));
-            }
-        }
-    }
-    commands.try_insert_batch(values);
-}
-
-pub fn install(app: &mut App){
-    app
-        .register_type::<CornField>()
-        .add_plugins(SyncComponentPlugin::<CornField>::default())
-    .sub_app_mut(RenderApp)
-        .add_systems(ExtractSchedule, extract_corn_fields);
-}
-

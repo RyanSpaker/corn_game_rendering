@@ -30,40 +30,62 @@ impl GenerationGrid {
             return Err(CornFieldError::InvalidFieldDesc);
         }
         let axis_count = |width: f64, step: f64| -> Result<u32, CornFieldError> {
-            let count = (width / step).floor() as usize + 1;
-            u32::try_from(count).map_err(|_| CornFieldError::CountOverflow)
+            let count = (width / step).floor() + 1.0;
+            if count > u32::MAX as f64 {
+                return Err(CornFieldError::CountOverflow);
+            }
+            Ok(count as u32)
         };
         let width = desc.half_extents.as_dvec2() * 2.;
-        let columns = axis_count(width.x, match desc.spacing {
-            FieldSpacing::Hex(r) => r,
-            FieldSpacing::Rect(v) => v.x
-        } as f64)?;
-        let rows = axis_count(width.y, match desc.spacing {
-            FieldSpacing::Hex(r) => r as f64 * 3_f64.sqrt() * 0.5,
-            FieldSpacing::Rect(v) => v.y as f64
-        })?;
-        let odd_columns = match desc.spacing{
+        let columns = axis_count(
+            width.x,
+            match desc.spacing {
+                FieldSpacing::Hex(r) => r,
+                FieldSpacing::Rect(v) => v.x,
+            } as f64,
+        )?;
+        let rows = axis_count(
+            width.y,
+            match desc.spacing {
+                FieldSpacing::Hex(r) => r as f64 * 3_f64.sqrt() * 0.5,
+                FieldSpacing::Rect(v) => v.y as f64,
+            },
+        )?;
+        let odd_columns = match desc.spacing {
             FieldSpacing::Hex(r) if r.is_finite() => {
                 if width.x < r as f64 * 0.5 {
                     0
                 } else {
                     axis_count(width.x - r as f64 * 0.5, r as f64)?
                 }
-            },
-            _ => columns
+            }
+            _ => columns,
         };
         let count = u64::from(rows.div_ceil(2)) * u64::from(columns)
             + u64::from(rows / 2) * u64::from(odd_columns);
         let count = u32::try_from(count).map_err(|_| CornFieldError::CountOverflow)?;
-        let spacing = match desc.spacing{
+        let spacing = match desc.spacing {
             FieldSpacing::Hex(r) if r.is_finite() => Vec2::splat(r),
             FieldSpacing::Rect(v) => Vec2::new(
-                if v.x.is_finite() {v.x} else {0.0}, 
-                if v.y.is_finite() {v.y} else {0.0}
+                if v.x.is_finite() { v.x } else { 0.0 },
+                if v.y.is_finite() { v.y } else { 0.0 },
             ),
-            _ => Vec2::ZERO
+            _ => Vec2::ZERO,
         };
-        let origin = desc.center - Vec3::new(spacing.x, 0.0, spacing.y);
+        let origin = desc.center
+            - Vec3::new(
+                if spacing.x == 0.0 {
+                    0.0
+                } else {
+                    desc.half_extents.x
+                },
+                0.0,
+                if spacing.y == 0.0 {
+                    0.0
+                } else {
+                    desc.half_extents.y
+                },
+            );
         Ok(Self {
             columns,
             odd_columns,
@@ -85,10 +107,7 @@ fn random(x: u32) -> f32 {
     (hash(x) & 0x00ff_ffff) as f32 / 16777216.
 }
 
-pub fn compute_bounds(
-    field: &CornField,
-    model: &CornAsset,
-) -> Option<Aabb> {
+pub fn compute_bounds(field: &CornField, model: &CornAsset) -> Option<Aabb> {
     let model_min_y = model.aabb.min().y;
     let model_max_y = model.aabb.max().y;
     let (min, max) = match &*field {
@@ -149,22 +168,18 @@ pub fn compute_bounds(
     }
 }
 
-/// Auto spacing uses a rectangular layout when no pipeline is available.
+/// Count instances using the layout owned by the field spacing.
 pub fn calculate_instances(half_extents: &Vec2, spacing: &FieldSpacing) -> usize {
-    GenerationGrid::new(
-        &FieldDesc {
-            half_extents: *half_extents,
-            spacing: *spacing,
-            ..default()
-        }
-    )
+    GenerationGrid::new(&FieldDesc {
+        half_extents: *half_extents,
+        spacing: *spacing,
+        ..default()
+    })
     .map_or(usize::MAX, |grid| grid.count as usize)
 }
 
 /// Deterministic generation with cooperative suspension between bounded chunks.
-pub async fn generate_instances(
-    field: &CornField
-) -> Result<Vec<CornData>, CornFieldError> {
+pub async fn generate_instances(field: &CornField) -> Result<Vec<CornData>, CornFieldError> {
     let CornField::Generated(desc) = field else {
         field.instance_count()?;
         let CornField::Manual(instances) = field else {

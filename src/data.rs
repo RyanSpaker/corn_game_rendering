@@ -1,8 +1,8 @@
 //! Code representations of Shaders and Shader Structs
 
+use crate::{algorithms::GenerationGrid, field::FieldDesc};
 use bevy::{mesh::VertexFormat, prelude::*, render::render_resource::ShaderType};
 use bytemuck::{Pod, Zeroable};
-use crate::{algorithms::GenerationGrid, field::FieldDesc};
 
 /// shader type holding generation information
 #[repr(C)]
@@ -46,8 +46,8 @@ impl CornData {
         (VertexFormat::Float32x3, 0),
         (VertexFormat::Float32, 12),
         (VertexFormat::Float32x2, 16),
-        (VertexFormat::Float32, 24),
-        (VertexFormat::Float32, 28)
+        (VertexFormat::Uint32, 24),
+        (VertexFormat::Uint32, 28),
     ];
 }
 
@@ -117,12 +117,11 @@ pub struct ScanUniform {
     pub dimensions: UVec4,
 }
 
-/// Mesh array index followed by the vertex generator's parameters.
+/// Index of the field transform in the corn mesh uniform array.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable, ShaderType)]
 pub struct DrawFieldUniform {
     pub mesh_index: UVec4,
-    pub generation: GenerationUniform,
 }
 impl From<LinearRgba> for CornMaterialUniform {
     fn from(value: LinearRgba) -> Self {
@@ -139,17 +138,26 @@ impl CornMaterialUniform {
 
 /// Shader descriptions shared by allocation and pipeline specialization.
 pub mod shaders {
-    use bevy::{
-        asset::{AssetPath, embedded_path}, mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef, MissingVertexAttributeError, VertexAttributeDescriptor, VertexBufferLayout}, prelude::*, render::render_resource::*, shader::ShaderDefVal,
-    };
     use crate::data::CornData;
+    use bevy::{
+        asset::{AssetPath, embedded_path},
+        mesh::{MeshVertexBufferLayoutRef, VertexBufferLayout},
+        prelude::*,
+        render::render_resource::*,
+        shader::ShaderDefVal,
+    };
 
     #[derive(Debug, Clone, Copy)]
     pub enum ShaderDefs {
-        Generate { hexagonal: bool },
+        Generate {
+            hexagonal: bool,
+        },
         Cull,
         Scan,
-        Draw { lod_debug: bool, vertex_generate: bool, instance_debug: bool },
+        Draw {
+            lod_debug: bool,
+            instance_debug: bool,
+        },
     }
     impl From<ShaderDefs> for Vec<ShaderDefVal> {
         fn from(value: ShaderDefs) -> Self {
@@ -157,43 +165,79 @@ pub mod shaders {
                 ShaderDefs::Generate { hexagonal } => {
                     vec![ShaderDefVal::Bool("HEXAGONAL".into(), hexagonal)]
                 }
-                ShaderDefs::Draw { lod_debug, vertex_generate, instance_debug } => {
-                    vec![
-                        ShaderDefVal::Bool("DEBUG_LOD_COLORS".into(), lod_debug),
-                        ShaderDefVal::Bool("VERTEX_GENERATION".into(), vertex_generate),
-                        ShaderDefVal::Bool("DEBUG_INSTANCE_COLORS".into(), instance_debug)
-                    ]
+                ShaderDefs::Draw {
+                    lod_debug,
+                    instance_debug,
+                } => {
+                    let mut defs = Vec::new();
+                    if lod_debug {
+                        defs.push("DEBUG_LOD_COLORS".into());
+                    }
+                    if instance_debug {
+                        defs.push("DEBUG_INSTANCE_COLORS".into());
+                    }
+                    defs
                 }
                 _ => vec![],
             }
         }
     }
-    
-    enum BindingTypes{
+
+    enum BindingTypes {
         Uniform(bool, u64),
         StorageRW(bool, u64),
         StorageRO(bool, u64),
     }
-    impl BindingTypes{
-        pub fn to_entry(&self, binding: u32, visibility: ShaderStages) -> BindGroupLayoutEntry{
+    impl BindingTypes {
+        pub fn to_entry(&self, binding: u32, visibility: ShaderStages) -> BindGroupLayoutEntry {
             let (has_dynamic_offset, min_binding_size) = match self {
-                Self::Uniform(hdo, mbs) |
-                Self::StorageRO(hdo, mbs) |
-                Self::StorageRW(hdo, mbs) => (*hdo, if *mbs==0 {None} else {BufferSize::new(*mbs)})
+                Self::Uniform(hdo, mbs) | Self::StorageRO(hdo, mbs) | Self::StorageRW(hdo, mbs) => {
+                    (
+                        *hdo,
+                        if *mbs == 0 {
+                            None
+                        } else {
+                            BufferSize::new(*mbs)
+                        },
+                    )
+                }
             };
-            BindGroupLayoutEntry { binding, visibility, count: None, ty: match self {
-                Self::Uniform(_, _) => {BindingType::Buffer { ty: BufferBindingType::Uniform, has_dynamic_offset, min_binding_size }}
-                Self::StorageRW(_, _) => {BindingType::Buffer { ty: BufferBindingType::Storage { read_only: false }, has_dynamic_offset, min_binding_size }}
-                Self::StorageRO(_, _) => {BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset, min_binding_size }}
-            }}
+            BindGroupLayoutEntry {
+                binding,
+                visibility,
+                count: None,
+                ty: match self {
+                    Self::Uniform(_, _) => BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset,
+                        min_binding_size,
+                    },
+                    Self::StorageRW(_, _) => BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset,
+                        min_binding_size,
+                    },
+                    Self::StorageRO(_, _) => BindingType::Buffer {
+                        ty: BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset,
+                        min_binding_size,
+                    },
+                },
+            }
         }
     }
-    fn to_layout_desc(name: &'static str, visibility: ShaderStages, entries: &[BindingTypes]) -> BindGroupLayoutDescriptor{
-        BindGroupLayoutDescriptor{
+    fn to_layout_desc(
+        name: &'static str,
+        visibility: ShaderStages,
+        entries: &[BindingTypes],
+    ) -> BindGroupLayoutDescriptor {
+        BindGroupLayoutDescriptor {
             label: format!("{}::layout", name).into(),
-            entries: entries.iter().enumerate().map(|(i, entry)| {
-                entry.to_entry(i as u32, visibility)
-            }).collect()
+            entries: entries
+                .iter()
+                .enumerate()
+                .map(|(i, entry)| entry.to_entry(i as u32, visibility))
+                .collect(),
         }
     }
 
@@ -201,15 +245,11 @@ pub mod shaders {
         pub name: &'static str,
         pub path: &'static str,
         entries: [BindingTypes; BINDINGS],
-        compute_pipelines: [(&'static str, bool); COMPUTE_PASSES], 
+        compute_pipelines: [(&'static str, bool); COMPUTE_PASSES],
     }
     impl<const M: usize, const N: usize> ComputeShaderDesc<M, N> {
         pub fn get_layout_desc(&self) -> BindGroupLayoutDescriptor {
-            to_layout_desc(
-                self.name, 
-                ShaderStages::COMPUTE,
-                &self.entries
-            )
+            to_layout_desc(self.name, ShaderStages::COMPUTE, &self.entries)
         }
         pub fn get_bindgroup_layout(&self, cache: &PipelineCache) -> BindGroupLayout {
             cache.get_bind_group_layout(&self.get_layout_desc())
@@ -235,13 +275,13 @@ pub mod shaders {
             })
         }
     }
-    
+
     pub const GENERATE_SHADER: ComputeShaderDesc<2> = ComputeShaderDesc {
         name: "corn_generate",
         path: "shaders/generate.wesl",
         entries: [
             BindingTypes::Uniform(false, 64),
-            BindingTypes::StorageRW(false, 32)
+            BindingTypes::StorageRW(false, 32),
         ],
         compute_pipelines: [("generate", false)],
     };
@@ -267,99 +307,106 @@ pub mod shaders {
         name: "corn_scan",
         path: "shaders/scan.wesl",
         entries: [
-            BindingTypes::Uniform(false, 16), 
-            BindingTypes::StorageRW(false, 4), 
-            BindingTypes::StorageRW(false, 4)
+            BindingTypes::Uniform(false, 16),
+            BindingTypes::StorageRW(false, 4),
+            BindingTypes::StorageRW(false, 4),
         ],
         compute_pipelines: [("scan", true)],
     };
 
-    pub struct RenderShaderDesc<const BINDINGS: usize, const V: usize, const I: usize> {
-        pub name: &'static str,
-        pub path: &'static str,
-        material_entries: fn(ShaderDefs)->Vec<BindingTypes>,
-        /// List of vertex buffer attributes, Assumed to use first V locations
-        vertex_layout: [MeshVertexAttribute; V],
-        /// Format, offset for instance buffer attributes, assumed to use locations V..V+I
-        instance_layout: [(VertexFormat, u64); I]
+    /// Extend Bevy's model-only mesh layout, preserving its storage/uniform
+    /// choice and dynamic-offset contract on every adapter.
+    pub fn draw_mesh_layout(base: &BindGroupLayoutDescriptor) -> BindGroupLayoutDescriptor {
+        let mut layout = base.clone();
+        layout.label = "corn field mesh".into();
+        layout
+            .entries
+            .push(BindingTypes::Uniform(false, 16).to_entry(10, ShaderStages::VERTEX_FRAGMENT));
+        layout
     }
-    impl<const B: usize, const V: usize, const I: usize> RenderShaderDesc<B, V, I> {
-        pub fn get_material_layout_desc(&self, defs: ShaderDefs) -> BindGroupLayoutDescriptor {
-            to_layout_desc(
-                self.name, 
-                ShaderStages::VERTEX_FRAGMENT,
-                &(self.material_entries)(defs)
-            )
-        }
-        pub fn get_mesh_buffer_layout(&self, layout_ref: &MeshVertexBufferLayoutRef) -> Result<VertexBufferLayout, MissingVertexAttributeError>{
-            let layouts: Vec<VertexAttributeDescriptor> = self.vertex_layout.iter()
+
+    pub fn draw_material_layout() -> BindGroupLayoutDescriptor {
+        to_layout_desc(
+            "corn material",
+            ShaderStages::FRAGMENT,
+            &[BindingTypes::Uniform(false, 16)],
+        )
+    }
+
+    pub fn draw_mesh_bind_group(
+        device: &bevy::render::renderer::RenderDevice,
+        layout: &BindGroupLayout,
+        mesh: BindingResource<'_>,
+        field: &Buffer,
+    ) -> BindGroup {
+        device.create_bind_group(
+            "corn field mesh",
+            layout,
+            &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: mesh,
+                },
+                BindGroupEntry {
+                    binding: 10,
+                    resource: field.as_entire_binding(),
+                },
+            ],
+        )
+    }
+
+    pub fn draw_instance_layout() -> VertexBufferLayout {
+        VertexBufferLayout {
+            array_stride: CornData::BYTES,
+            step_mode: VertexStepMode::Instance,
+            attributes: CornData::ATTRIBUTES
+                .iter()
                 .enumerate()
-                .map(|(i, attr)| attr.at_shader_location(i as u32)).collect();
-            layout_ref.0.get_layout(&layouts)
-        }
-        pub fn get_instance_buffer_layout(&self) -> VertexBufferLayout{
-            VertexBufferLayout{
-                array_stride: CornData::BYTES,
-                step_mode: VertexStepMode::Instance,
-                attributes: CornData::ATTRIBUTES.iter()
-                    .copied()
-                    .enumerate()
-                    .map(|(i, (format, offset))| VertexAttribute { 
-                        format, offset, shader_location: i as u32
-                    })
-                    .collect()
-            }
-        }
-        pub fn get_render_pipeline_desc(
-            &self,
-            view_layout: BindGroupLayoutDescriptor,
-            mesh_layout: BindGroupLayoutDescriptor,
-            mesh_buffer_layout: VertexBufferLayout,
-            shader: Handle<Shader>,
-            defs: ShaderDefs,
-            primitive: PrimitiveState,
-            target: ColorTargetState,
-            multisample: MultisampleState,
-            depth_stencil: Option<DepthStencilState>
-        ) -> RenderPipelineDescriptor {
-            RenderPipelineDescriptor { 
-                label: Some(format!("{}::draw", self.name).into()), 
-                layout: vec![
-                    view_layout, // view layout
-                    self.get_material_layout_desc(defs), // material layout
-                    mesh_layout, // mesh layout
-                ], 
-                vertex: VertexState { 
-                    shader: shader.clone(), 
-                    shader_defs: defs.into(), 
-                    entry_point: None, 
-                    buffers: vec![
-                        mesh_buffer_layout,
-                        self.get_instance_buffer_layout()
-                    ]
-                }, 
-                primitive,
-                depth_stencil, 
-                multisample, 
-                fragment: Some(FragmentState { 
-                    shader, 
-                    shader_defs: defs.into(), 
-                    entry_point: None, 
-                    targets: vec![Some(target)] 
-                }), 
-                zero_initialize_workgroup_memory: false,
-                ..default()
-            }
+                .map(|(i, &(format, offset))| VertexAttribute {
+                    format,
+                    offset,
+                    shader_location: i as u32 + 8,
+                })
+                .collect(),
         }
     }
 
-    pub const DRAW_SHADER: RenderShaderDesc<1, 1, 5> = RenderShaderDesc {
-        name: "corn_material",
-        path: "shaders/draw.wesl",
-        material_entries: |_| {
-            vec![BindingTypes::Uniform(false, 16)]
-        },
-        vertex_layout: [Mesh::ATTRIBUTE_POSITION],
-        instance_layout: CornData::ATTRIBUTES
-    };
+    /// Let PBR specialize its view layouts and shader definitions from the view
+    /// key, including lighting, tonemapping and uniform-buffer fallbacks.
+    pub fn draw_pipeline(
+        mesh_pipeline: &bevy::pbr::MeshPipeline,
+        key: crate::pipeline::DrawKey,
+        layout: &MeshVertexBufferLayoutRef,
+        mesh_layout: BindGroupLayoutDescriptor,
+        shader: Handle<Shader>,
+    ) -> Result<RenderPipelineDescriptor, SpecializedMeshPipelineError> {
+        let mut descriptor = mesh_pipeline.specialize(key.mesh_key, layout)?;
+        descriptor.label = Some("corn draw".into());
+        descriptor.layout[2] = mesh_layout;
+        descriptor.layout.push(draw_material_layout());
+        let mut attributes = vec![Mesh::ATTRIBUTE_POSITION.at_shader_location(0)];
+        if layout.0.contains(Mesh::ATTRIBUTE_NORMAL) {
+            attributes.push(Mesh::ATTRIBUTE_NORMAL.at_shader_location(1));
+        }
+        descriptor.vertex.buffers = vec![layout.0.get_layout(&attributes)?, draw_instance_layout()];
+        descriptor.vertex.shader = shader.clone();
+        descriptor.vertex.entry_point = Some("vertex".into());
+        let defs: Vec<ShaderDefVal> = ShaderDefs::Draw {
+            lod_debug: key.lod_debug,
+            instance_debug: key.instance_debug,
+        }
+        .into();
+        descriptor.vertex.shader_defs.extend(defs.clone());
+        let fragment = descriptor.fragment.as_mut().unwrap();
+        fragment.shader = shader;
+        fragment.entry_point = Some("fragment".into());
+        fragment.shader_defs.extend(defs);
+        descriptor.primitive.cull_mode = None;
+        descriptor.primitive.polygon_mode = if key.wireframe {
+            PolygonMode::Line
+        } else {
+            PolygonMode::Fill
+        };
+        Ok(descriptor)
+    }
 }

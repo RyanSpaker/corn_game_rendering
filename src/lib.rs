@@ -9,18 +9,17 @@ pub mod asset_query;
 pub mod data;
 pub mod diagnostics;
 pub mod diagnostics_overlay;
+pub mod extract;
 pub mod field;
 mod inspector;
 pub mod material;
 pub mod pipeline;
-pub mod validation;
-pub mod extract;
-pub mod resource_allocator;
 pub mod render;
+pub mod resource_allocator;
+pub mod validation;
 
-use bevy::{asset::embedded_asset, prelude::*, render::diagnostic::RenderDiagnosticsPlugin };
+use bevy::{asset::embedded_asset, prelude::*, render::diagnostic::RenderDiagnosticsPlugin};
 use thiserror::Error;
-
 
 /// Add after DefaultPlugins. The model loader is installed if not already present.
 #[derive(Default)]
@@ -36,7 +35,7 @@ impl Plugin for CornRenderingPlugin {
         embedded_asset!(app, "shaders/generate.wesl");
         embedded_asset!(app, "shaders/cull.wesl");
         embedded_asset!(app, "shaders/scan.wesl");
-        embedded_asset!(app, "shaders/draw.wesl");
+        embedded_asset!(app, "shaders/draw.wgsl");
 
         field::install(app);
         material::install(app);
@@ -46,9 +45,6 @@ impl Plugin for CornRenderingPlugin {
         inspector::register(app);
         diagnostics::install(app);
         render::install(app);
-    }
-    fn finish(&self, app: &mut App) {
-        render::finish(app);
     }
 }
 
@@ -62,7 +58,7 @@ pub mod prelude {
         field::{CornField, FieldDesc, FieldSpacing},
         material::{CornMaterial, CornMaterialHandle},
         pipeline::{
-            CornDrawMode, CornGenerator, CornPipeline, CornPipelineConfig,
+            CornDrawMode, CornGenerator, CornPipeline, CornPipelineConfig, GenerationBackend,
         },
     };
 }
@@ -75,8 +71,10 @@ pub enum CornFieldError {
     InvalidFieldDesc,
     #[error("Corn Field LOD Cutoffs or max distance is invalid, must not be NAN and >= 0")]
     InvalidCutoffs,
-    #[error("Chosen CornGenerator does not support the chosen CornLayout")]
-    GeneratorLayoutMismatch,
-    #[error("Chosen Compact CornBackend and CornDrawMode do not work together. CPU backend must use Direct, GPU backend must use Indirect")]
-    CompactDrawModeMismatch
+    #[error("vertex-stage corn generation is not implemented")]
+    UnsupportedVertexGeneration,
+    #[error("field buffers exceed the render device limits")]
+    BufferLimit,
+    #[error("corn model must contain indexed geometry and valid LOD ranges")]
+    InvalidModel,
 }

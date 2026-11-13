@@ -33,23 +33,21 @@ fn setup(
         debug_lod_colors: true,
         ..default()
     }));
-    for (layout, x) in [(CornLayout::Rectangular, -70.), (CornLayout::Hexagonal, 5.)] {
+    for (spacing, x) in [
+        (FieldSpacing::Rect(Vec2::ONE), -70.),
+        (FieldSpacing::Hex(1.), 5.),
+    ] {
         commands.spawn((
-            Name::new(format!("{layout:?} field")),
+            Name::new(format!("{spacing:?} field")),
             Transform::from_translation(Vec3::new(x, 0., -32.)),
             CornField::Generated(FieldDesc {
                 half_extents: Vec2::ONE * 32.,
-                spacing: match layout {
-                    CornLayout::Hexagonal => FieldSpacing::Hex(1.0),
-                    CornLayout::Rectangular => FieldSpacing::Rect(Vec2::ONE),
-                    CornLayout::None => panic!(),
-                },
+                spacing,
                 ..Default::default()
             }),
             model.clone(),
             material.clone(),
             CornPipeline(configs.add(CornPipelineConfig {
-                layout,
                 generator: CornGenerator::PreGenerated,
                 ..Default::default()
             })),
@@ -74,6 +72,10 @@ fn setup(
         CornPipeline(configs.add(CornPipelineConfig::default())),
     ));
     commands.spawn((
+        DirectionalLight::default(),
+        Transform::default().looking_to(Vec3::new(1., -1., -1.), Vec3::Y),
+    ));
+    commands.spawn((
         Camera3d::default(),
         Transform::from_xyz(0., 8., 35.).looking_at(Vec3::ZERO, Vec3::Y),
         FreeCamera::default(),
@@ -89,13 +91,21 @@ fn controls(
 ) {
     if keys.just_pressed(KeyCode::KeyC) {
         for (_, config) in configs.iter_mut() {
-            let backend = match config.compact_backend {
-                CornBackend::Auto | CornBackend::Gpu => CornBackend::Cpu,
-                CornBackend::Cpu => CornBackend::CpuAsync,
-                CornBackend::CpuAsync => CornBackend::Auto,
+            let (generation, draw) = match config.draw_mode {
+                CornDrawMode::Auto | CornDrawMode::Gpu { .. } => (
+                    GenerationBackend::Cpu,
+                    CornDrawMode::Cpu { run_async: false },
+                ),
+                CornDrawMode::Cpu { run_async: false } => (
+                    GenerationBackend::CpuAsync,
+                    CornDrawMode::Cpu { run_async: true },
+                ),
+                CornDrawMode::Cpu { run_async: true } => {
+                    (GenerationBackend::Auto, CornDrawMode::Auto)
+                }
             };
-            config.compact_backend = backend;
-            config.generation_backend = backend;
+            config.generation_backend = generation;
+            config.draw_mode = draw;
         }
     }
     if keys.just_pressed(KeyCode::KeyL) {

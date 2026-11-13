@@ -39,37 +39,44 @@ fn compute_shaders_validate() {
     compile(include_str!("../src/shaders/scan.wesl"), &[]);
 }
 #[test]
-fn draw_variants_validate() {
-    // The integration tests use Bevy's complete shader declarations via the
-    // bridge. This fixture isolates draw logic and both GPU-array binding modes.
-    for binding in [
-        "@group(1) @binding(0) var<storage, read> meshes: array<Mesh>;",
-        "@group(1) @binding(0) var<uniform> meshes: array<Mesh, 64>;",
+fn draw_bindings_and_vertex_formats_match_shader_contract() {
+    use bevy::{
+        pbr::MeshUniform,
+        render::{render_resource::*, settings::WgpuLimits},
+    };
+    use corn_game_rendering::data::shaders::{
+        draw_instance_layout, draw_material_layout, draw_mesh_layout,
+    };
+    for limits in [
+        WgpuLimits::default(),
+        WgpuLimits::downlevel_webgl2_defaults(),
     ] {
-        let source = format!(
-            "struct Mesh {{ world_from_local: mat3x4<f32> }}\nstruct View {{ clip_from_world: mat4x4<f32> }}\n{binding}\n{}",
-            include_str!("../src/shaders/draw.wesl")
+        let base = BindGroupLayoutDescriptor::new(
+            "mesh",
+            &BindGroupLayoutEntries::sequential(
+                ShaderStages::VERTEX_FRAGMENT,
+                (GpuArrayBuffer::<MeshUniform>::binding_layout(&limits),),
+            ),
         );
-        for debug in [true, false] {
-            for generation in [true, false] {
-                compile(
-                    &source,
-                    &[
-                        ("DEBUG_LOD_COLORS", debug),
-                        ("VERTEX_GENERATION", generation),
-                    ],
-                );
-            }
-        }
+        let mesh = draw_mesh_layout(&base);
+        assert_eq!(mesh.entries[0], base.entries[0]);
+        assert_eq!(mesh.entries[1].binding, 10);
+        assert_eq!(mesh.entries.len(), 2);
     }
+    let material = draw_material_layout();
+    assert_eq!(material.entries[0].binding, 0);
+    let instances = draw_instance_layout();
+    assert_eq!(instances.attributes[0].shader_location, 8);
+    assert_eq!(instances.attributes[3].format, VertexFormat::Uint32);
+    assert_eq!(instances.attributes[4].format, VertexFormat::Uint32);
 }
 #[test]
 fn host_uniform_layouts_match_shaders() {
     assert_eq!(GenerationUniform::min_size().get(), 64);
     assert_eq!(CullUniform::min_size().get(), 208);
     assert_eq!(ScanUniform::min_size().get(), 16);
-    assert_eq!(DrawFieldUniform::min_size().get(), 80);
+    assert_eq!(DrawFieldUniform::min_size().get(), 16);
     assert_eq!(size_of::<GenerationUniform>(), 64);
     assert_eq!(size_of::<CullUniform>(), 208);
-    assert_eq!(size_of::<DrawFieldUniform>(), 80);
+    assert_eq!(size_of::<DrawFieldUniform>(), 16);
 }

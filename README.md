@@ -32,12 +32,11 @@ fn setup(
     commands.spawn((
         CornField::Generated(FieldDesc {
             half_extents: Vec2::splat(128.0),
-            spacing: FieldSpacing::Auto(1.0),
+            spacing: FieldSpacing::Hex(1.0),
             seed: 42,
             ..default()
         }),
         CornPipeline(configs.add(CornPipelineConfig {
-            layout: CornLayout::Hexagonal,
             ..default()
         })),
         CornMaterialHandle(materials.add(CornMaterial {
@@ -61,13 +60,13 @@ multiple cameras, target formats, and MSAA use Bevy's normal view pipeline.
 `half_extents` describe half the X/Z dimensions. Rectangular grids include their
 minimum boundary and subsequent positions within the extents. Hexagonal rows
 alternate between long and short rows; odd rows start half a spacing later,
-with row spacing `sqrt(3)/2` times neighbor spacing. `FieldSpacing::Auto` follows
-the pipeline layout; explicit `Rect` or `Hex` spacing must match it. Infinite
+with row spacing `sqrt(3)/2` times neighbor spacing. `FieldSpacing::Rect` and
+`FieldSpacing::Hex` select the layout independently of the pipeline. Infinite
 spacing produces one centered position on that dimension. Jitter is in `[0,1]`;
 scales must be finite, positive, and ordered.
 
 Manual fields use `CornField::Manual(Vec<CornData>)` and the default pipeline
-(`PreGenerated`, `None` layout). Offsets, scale, sine/cosine rotation, UUID, and
+(`PreGenerated`). Offsets, scale, sine/cosine rotation, UUID, and
 enabled flags are preserved. Disabled instances are omitted by compaction.
 
 Material distances must be nonnegative and non-NaN. Transitions are sorted;
@@ -81,19 +80,22 @@ frustum plane remain visible, including nonuniform scale and shear.
 `render.rs` connects extraction, queueing, preparation, and drawing. Corn fields
 are retained `Opaque3d` phase items alongside Bevy PBR meshes. Queueing reads
 `DirtySpecializations` and Bevy's visibility change lists. Assets still loading
-are retried with a corn-specific `PendingQueues`; `InvalidAssets` prevents
-invalid materials and pipeline configurations from being retried indefinitely.
-Corn queues after PBR and removes only its own entries from the shared phase,
-so asset and camera changes cannot discard another renderer's retained draws.
+are retried with a corn-specific `PendingQueues`. Extraction copies components
+and assets without validation. `prepare_fields` validates changed fields in the
+render world and attaches `InvalidCornField` on failure. `queue_fields` removes
+invalid specializations and only specializes valid dirty fields. Fixing a field
+or one of its assets triggers validation and queueing again. Corn queues after
+PBR and removes only its own entries from the shared opaque phase.
 
 `CornMeshUniforms` owns a corn-specific `GpuArrayBuffer<MeshUniform>`. Each field
 gets an array index, with dynamic offsets on devices requiring uniform arrays.
-The draw shader binds this array and Bevy's `ViewUniforms`, using the current
-mesh allocator vertex/index offsets. Since Bevy's WESL compiler cannot import
-its WGSL libraries directly, a shader bridge takes the actual `Mesh`, `View`,
-and `ColorGrading` declarations from the loaded Bevy shader assets. All corn
-shaders use WESL, including conditional compilation for debug LOD colors and
-vertex generation.
+The WGSL draw shader imports Bevy's PBR lighting and post-lighting functions.
+Bind groups 0 and 1 come from PBR; group 2 extends
+`MeshPipeline.mesh_layouts.model_only` with the field uniform at binding 10;
+group 3 contains the corn material. Pipeline descriptions, layouts, and mesh
+bind-group creation live in `data.rs`, with runtime resources passed as arguments.
+`MeshPipelineKey` supplies PBR's view-dependent layouts and shader definitions.
+The compute shaders remain WESL.
 
 Resource preparation handles CPU generation, async tasks, compute buffers,
 uniform uploads, and bind groups. Deferred buffer/bind-group requests use
@@ -101,11 +103,12 @@ uniform uploads, and bind groups. Deferred buffer/bind-group requests use
 per-view resources are released when a field becomes invisible or a camera is
 removed. Reallocated dependencies cause bind groups to be rebuilt.
 
-The custom `Core3d` prepass runs before the opaque pass. It generates fields,
-then votes, scans, finalizes indirect arguments, and compacts each camera's
-stream. `PreGenerated` retains its generated source; `Procedural` runs generation
-for each frame. Hexagonal `Procedural { prepass: false }` also evaluates the
-instance transform in the vertex shader; culling still requires a source stream.
+`queue_fields` also populates custom generation and culling compute phases.
+They execute in `Core3d` before the opaque pass: generation is shared across
+cameras, followed by per-camera voting, scans, indirect arguments, and compaction.
+`PreGenerated` retains its source; `ProceduralPrepass` regenerates each frame.
+`ProceduralVertex` is a TODO and currently marks the field invalid. The draw
+shader only consumes prepared instance data.
 On llvmpipe, multi-draw requests fall back to individual indirect draws because
 large later LODs can disappear in multi-draw; GPU generation and compaction remain enabled.
 
@@ -113,10 +116,10 @@ The two-level prefix hierarchy supports up to **256³ = 16,777,216 instances**.
 A 128-thread workgroup processes 256 instances using a Blelloch scan. Two more
 scans resolve chunk and parent prefixes before stable scatter. Dispatches span
 two dimensions to respect workgroup-count limits. Source/output buffers require
-32 bytes per instance; device binding limits and the configured instance budget
+32 bytes per instance; device binding limits and scan capacity
 are checked before allocating a field.
 
-Generation and compaction backends are independent:
+`GenerationBackend` selects generation independently of drawing:
 
 | Backend | Execution |
 | --- | --- |
@@ -129,8 +132,9 @@ completed compaction while the next snapshot runs. Field/configuration edits
 cancel obsolete generation and compaction resources. GPU generation with CPU
 compaction also maintains a CPU source stream. Direct drawing selects CPU
 compaction; GPU compaction uses multi-draw or individual indirect commands.
-Explicit CPU compaction with an indirect draw mode, or GPU compaction with
-`Direct`, is rejected by the existing pipeline validator.
+`CornDrawMode::Cpu { run_async }` selects CPU compaction and direct drawing;
+`CornDrawMode::Gpu { multi_draw }` selects GPU compaction and indirect drawing.
+`Auto` resolves a supported path. Unsupported GPU capabilities fall back to CPU.
 
 ## Validation
 
@@ -143,7 +147,8 @@ cargo test --test gpu -- --ignored --nocapture --test-threads=1
 ```
 
 CPU tests cover deterministic generation, bounds, cutoffs, stable compaction,
-cooperative yielding, shader layouts, and WESL compilation/Naga validation.
+cooperative yielding, shader layouts, and compute WESL compilation/Naga validation. GPU tests compile
+the draw shader with the complete Bevy PBR imports.
 Headless tests compare GPU source data, indirect arguments, stable compaction,
 and rendered pixels against CPU results, including runtime backend changes,
 multiple cameras, invalid-asset recovery, resource cleanup, and scan boundaries.

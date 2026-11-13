@@ -1,12 +1,16 @@
 //! Corn Rendering Pipeline
+use crate::data::shaders::*;
 use bevy::{
-    asset::AsAssetId, core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT, mesh::{MeshVertexBufferLayoutRef, VertexBufferLayout}, pbr::MeshPipelineKey, prelude::*, render::{
-        GpuResourceAppExt, RenderApp, render_asset::{PrepareAssetError, RenderAsset}, render_resource::*, renderer::{RenderAdapter, RenderDevice},
+    asset::AsAssetId,
+    mesh::MeshVertexBufferLayoutRef,
+    pbr::{MeshPipeline, MeshPipelineKey, MeshPipelineSystems},
+    prelude::*,
+    render::{
+        RenderApp, RenderStartup, init_gpu_resource,
+        render_asset::{PrepareAssetError, RenderAsset, RenderAssetPlugin},
+        render_resource::*,
+        renderer::{RenderAdapter, RenderDevice},
     },
-};
-
-use crate::{
-    data::{CornData, shaders::*}, validation::ValidatedRenderAssetPlugin,
 };
 
 #[derive(Component, Reflect, Debug, Clone)]
@@ -37,8 +41,8 @@ pub enum CornGenerator {
     PreGenerated,
     /// Instances are generated per frame in a prepass compute shader
     ProceduralPrepass,
-    /// Instances are generated in the Vertex Stage and culled by sending vertices out of the frustum.
-    ProceduralVertex
+    /// TODO: vertex-stage generation is not implemented. Fields selecting this mode are invalid.
+    ProceduralVertex,
 }
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
 pub enum GenerationBackend {
@@ -57,15 +61,15 @@ pub enum CornDrawMode {
     #[default]
     Auto,
     /// Run prepasses on the cpu and upload data to gpu per frame.
-    Cpu{
+    Cpu {
         /// Whether the prepass should be asynchronous across potentially multiple frames.
-        run_async: bool
+        run_async: bool,
     },
     /// Do work on the gpu
-    Gpu{
+    Gpu {
         /// Whether to use multi_draw_indirect as opposed to individual_draw_indirect
-        multi_draw: bool
-    }
+        multi_draw: bool,
+    },
 }
 
 impl RenderAsset for CornPipelineConfig {
@@ -89,8 +93,7 @@ pub struct DrawKey {
     // Debug modes
     pub lod_debug: bool,
     pub wireframe: bool,
-    pub vertex_generate: bool,
-    pub instance_debug: bool
+    pub instance_debug: bool,
 }
 
 #[derive(Resource)]
@@ -99,7 +102,8 @@ pub struct CornPipelineCache {
     pub cull_layout: BindGroupLayout,
     pub scan_layout: BindGroupLayout,
 
-    pub view_layout: BindGroupLayoutDescriptor,
+    pub mesh_pipeline: MeshPipeline,
+    pub material_layout: BindGroupLayout,
     pub mesh_layout: BindGroupLayoutDescriptor,
 
     pub draw_shader: Handle<Shader>,
@@ -140,18 +144,13 @@ impl FromWorld for CornPipelineCache {
             } else {
                 BindGroupLayoutDescriptor::new("corn compute unavailable", &[])
             }),
-            
-            mesh_layout: BindGroupLayoutDescriptor::new(
-                "corn_mesh",
-                &BindGroupLayoutEntries::sequential(
-                    ShaderStages::VERTEX,
-                    (
-                        GpuArrayBuffer::<MeshUniform>::binding_layout(&limits),
-                        uniform_buffer::<crate::data::DrawFieldUniform>(false),
-                    ),
-                ),
+
+            mesh_pipeline: world.resource::<MeshPipeline>().clone(),
+            mesh_layout: draw_mesh_layout(
+                &world.resource::<MeshPipeline>().mesh_layouts.model_only,
             ),
-            draw_shader: bevy::asset::load_embedded_asset!(server, "shaders/draw.wesl"),
+            material_layout: cache.get_bind_group_layout(&draw_material_layout()),
+            draw_shader: bevy::asset::load_embedded_asset!(server, "shaders/draw.wgsl"),
             generate_pipelines: [true, false].map(|hexagonal| {
                 if compute {
                     GENERATE_SHADER.get_compute_pipelines(
@@ -183,43 +182,13 @@ impl SpecializedMeshPipeline for CornPipelineCache {
         key: DrawKey,
         layout: &MeshVertexBufferLayoutRef,
     ) -> Result<RenderPipelineDescriptor, SpecializedMeshPipelineError> {
-        let DrawKey { mesh_key, lod_debug, wireframe, vertex_generate, instance_debug } = key;
-        let defs = ShaderDefs::Draw { lod_debug, vertex_generate, instance_debug };
-        let mesh_buffer_layout = DRAW_SHADER.get_mesh_buffer_layout(layout)?;
-        Ok(DRAW_SHADER.get_render_pipeline_desc(
-            self.view_layout.clone(), 
-            self.mesh_layout.clone(), 
-            mesh_buffer_layout, 
-            self.draw_shader.clone(), 
-            defs, 
-            PrimitiveState {
-                topology: mesh_key.primitive_topology(),
-                strip_index_format: mesh_key.strip_index_format(),
-                cull_mode: None,
-                polygon_mode: if wireframe {
-                    PolygonMode::Line
-                } else {
-                    PolygonMode::Fill
-                },
-                ..default()
-            }, 
-            ColorTargetState {
-                format: mesh_key.target_format(),
-                blend: None,
-                write_mask: ColorWrites::ALL,
-            }, 
-            MultisampleState {
-                count: mesh_key.msaa_samples(),
-                ..default()
-            }, 
-            Some(DepthStencilState {
-                format: CORE_3D_DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(CompareFunction::GreaterEqual),
-                stencil: default(),
-                bias: default(),
-            })
-        ))
+        draw_pipeline(
+            &self.mesh_pipeline,
+            key,
+            layout,
+            self.mesh_layout.clone(),
+            self.draw_shader.clone(),
+        )
     }
 }
 
@@ -228,7 +197,11 @@ pub fn install(app: &mut App) {
         .register_type::<CornPipelineConfig>()
         .init_asset::<CornPipelineConfig>()
         .register_asset_reflect::<CornPipelineConfig>()
+        .add_plugins(RenderAssetPlugin::<CornPipelineConfig>::default())
         .sub_app_mut(RenderApp)
         .init_resource::<SpecializedMeshPipelines<CornPipelineCache>>()
-        .init_gpu_resource::<CornPipelineCache>();
+        .add_systems(
+            RenderStartup,
+            init_gpu_resource::<CornPipelineCache>.after(MeshPipelineSystems),
+        );
 }
