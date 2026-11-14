@@ -27,9 +27,9 @@ use std::sync::{Arc, OnceLock};
 use thiserror::Error;
 
 use crate::algorithms::compute_bounds;
-use crate::asset_query::AssetOf;
+use crate::util::asset_query::AssetOf;
 use crate::field::CornField;
-use crate::resource_allocator::{CornBufferDesc, CornResourceAllocator, CornResourceId};
+use crate::util::resource_allocator::{CornBufferDesc, CornResourceAllocator, CornResourceId};
 
 /// Adds all corn asset loading and processing functionality
 #[derive(Debug, Default, Clone)]

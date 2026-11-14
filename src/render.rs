@@ -1,20 +1,11 @@
 //! Corn's retained opaque phase, preparation stages, and Core3d compute prepass.
 use crate::{
-    algorithms::{compact_instances, frustum_planes, generate_instances, transform_stretch},
-    asset::{CornAsset, CornLOD, CornModel, PreparedCornAsset},
-    data::{CornData, CornIndirect, CullUniform, DrawFieldUniform, GenerationUniform, ScanUniform},
-    diagnostics::CornRenderSettings,
-    field::{CornField, FieldSpacing},
-    material::{CornMaterial, CornMaterialHandle, PreparedCornMaterial},
-    pipeline::{
-        CornDrawMode, CornGenerator, CornPipeline, CornPipelineCache, CornPipelineConfig, DrawKey,
-        GenerationBackend,
-    },
-    resource_allocator::{
+    algorithms::{compact_instances, frustum_planes, generate_instances, transform_stretch}, asset::{CornAsset, CornLOD, CornModel, PreparedCornAsset}, data::{CornData, CornIndirect, CullUniform, DrawFieldUniform, GenerationUniform, ScanUniform}, diagnostics::CornRenderSettings, field::{CornField, FieldSpacing}, material::{CornMaterial, CornMaterialHandle, PreparedCornMaterial}, pipeline::{
+        CornComputePipeline, CornDrawMode, CornGenerator, CornLayout, CornPipeline, CornPipelineCache, CornPipelineConfig, DrawKey, GenerationBackend,
+    }, util::resource_allocator::{
         BufferData, CornBindGroupDesc, CornBindGroupResource, CornBufferDesc,
         CornResourceAllocator, CornResourceId,
-    },
-    validation::{CornValidator, Requirement, SystemFeatures},
+    }, util::validation::{Requirement, SystemFeatures},
 };
 use bevy::{
     core_pipeline::{
@@ -309,7 +300,7 @@ fn queue_fields(
                     .or_default()
                     .push(CornGeneration {
                         entity,
-                        pipeline: cache.generate_pipelines[usize::from(!hex)],
+                        pipeline: cache.compute_pipeline(CornComputePipeline::Generate { hexagonal: hex }).clone(),
                     });
             }
             if field.resolved.gpu_compaction {
@@ -338,7 +329,7 @@ fn resolve(config: &CornPipelineConfig, features: &SystemFeatures) -> ResolvedCo
             Requirement::ComputeShaders,
             Requirement::WorkgroupVolume(128),
             Requirement::WorkgroupSizeX(128),
-            Requirement::BuffersPerStage(1),
+            Requirement::StoragePerStage(1),
         ]
         .iter(),
     );
@@ -350,7 +341,7 @@ fn resolve(config: &CornPipelineConfig, features: &SystemFeatures) -> ResolvedCo
     let gpu_compaction = compute
         && features.is_supported(
             [
-                Requirement::BuffersPerStage(8),
+                Requirement::StoragePerStage(8),
                 Requirement::IndirectDraw,
                 Requirement::CustomFirstInstance,
                 Requirement::ComputeWorkgroupBytes(1024),
@@ -371,7 +362,7 @@ fn resolve(config: &CornPipelineConfig, features: &SystemFeatures) -> ResolvedCo
         async_compaction,
         draw_mode: if gpu_compaction {
             CornDrawMode::Gpu {
-                multi_draw: features.supports_multi_draw()
+                multi_draw: features.is_supported([Requirement::MultiDraw].iter())
                     && !matches!(config.draw_mode, CornDrawMode::Gpu { multi_draw: false }),
             }
         } else {
@@ -726,7 +717,7 @@ fn prepare_fields(
             Some(bindgroup(
                 &mut allocator,
                 "corn generate",
-                &cache.generate_layout,
+                cache.layout(CornLayout::Generate),
                 &[gen_uniform, source],
             ))
         } else {
@@ -820,7 +811,7 @@ fn make_view_field(
             let bg = bindgroup(
                 allocator,
                 "corn scan",
-                &cache.scan_layout,
+                &cache.layout(CornLayout::Scan),
                 &[uniform, values, sums],
             );
             scans.push(bg);
@@ -829,7 +820,7 @@ fn make_view_field(
         let bg = bindgroup(
             allocator,
             "corn cull",
-            &cache.cull_layout,
+            &cache.layout(CornLayout::Cull),
             &[
                 cull_uniform,
                 field.source,
@@ -1054,7 +1045,7 @@ fn prepare_draw_bindgroups(
             let uniform = allocator.get_buffer(&field.draw_uniform)?;
             Some(crate::data::shaders::draw_mesh_bind_group(
                 &device,
-                &pipelines.get_bind_group_layout(&cache.mesh_layout),
+                &pipelines.get_bind_group_layout(&cache.mesh_layout()),
                 mesh,
                 uniform,
             ))
@@ -1169,10 +1160,10 @@ fn culling_prepass(
             continue;
         };
         let (Some(vote), Some(finalize), Some(compact), Some(scan)) = (
-            pipelines.get_compute_pipeline(cache.cull_pipelines[0]),
-            pipelines.get_compute_pipeline(cache.cull_pipelines[1]),
-            pipelines.get_compute_pipeline(cache.cull_pipelines[2]),
-            pipelines.get_compute_pipeline(cache.scan_pipelines),
+            pipelines.get_compute_pipeline(*cache.compute_pipeline(CornComputePipeline::Vote)),
+            pipelines.get_compute_pipeline(*cache.compute_pipeline(CornComputePipeline::Finalize)),
+            pipelines.get_compute_pipeline(*cache.compute_pipeline(CornComputePipeline::Compact)),
+            pipelines.get_compute_pipeline(*cache.compute_pipeline(CornComputePipeline::Scan)),
         ) else {
             continue;
         };

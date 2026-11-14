@@ -159,7 +159,6 @@ fn transitions_are_resolved_for_the_model() {
     assert_eq!(resolve_lod_distances(&material, 4), [20., 40., 80.]);
     assert_eq!(resolve_lod_distances(&material, 2), [20.]);
     assert!(resolve_lod_distances(&material, 0).is_empty());
-    use corn_game_rendering::validation::CornValidator;
     for v in [-1., f32::NAN] {
         assert!(
             CornMaterial {

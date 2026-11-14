@@ -2,21 +2,15 @@
 #![recursion_limit = "256"]
 pub mod algorithms;
 pub mod asset;
-pub mod asset_query;
-//mod buffers;
-//mod cpu_tasks;
-//mod readback;
 pub mod data;
 pub mod diagnostics;
-pub mod diagnostics_overlay;
 pub mod extract;
 pub mod field;
-mod inspector;
 pub mod material;
 pub mod pipeline;
 pub mod render;
-pub mod resource_allocator;
-pub mod validation;
+pub mod util;
+mod dev;
 
 use bevy::{asset::embedded_asset, prelude::*, render::diagnostic::RenderDiagnosticsPlugin};
 use thiserror::Error;
@@ -37,14 +31,17 @@ impl Plugin for CornRenderingPlugin {
         embedded_asset!(app, "shaders/scan.wesl");
         embedded_asset!(app, "shaders/draw.wgsl");
 
+        util::validation::install(app);
+        util::resource_allocator::install(app);
+
         field::install(app);
         material::install(app);
         pipeline::install(app);
-        resource_allocator::install(app);
         extract::install(app);
-        inspector::register(app);
         diagnostics::install(app);
         render::install(app);
+        
+        dev::inspector::register(app);
     }
 }
 
@@ -54,7 +51,7 @@ pub mod prelude {
         asset::{CornAsset, CornAssetPlugin, CornLOD, CornModel, DefaultCornModel},
         data::CornData,
         diagnostics::CornRenderSettings,
-        diagnostics_overlay::CornDiagnosticsPlugin,
+        dev::diagnostics_overlay::CornDiagnosticsPlugin,
         field::{CornField, FieldDesc, FieldSpacing},
         material::{CornMaterial, CornMaterialHandle},
         pipeline::{

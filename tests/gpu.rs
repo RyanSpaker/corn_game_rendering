@@ -22,7 +22,7 @@ use corn_game_rendering::{
     render::{
         CornViewFields, ExtractedCornField, InvalidCornField, PendingCornQueues, StoredCornField,
     },
-    resource_allocator::CornResourceAllocator,
+    util::resource_allocator::CornResourceAllocator,
 };
 fn buffer(device: &RenderDevice, label: &'static str, size: u64, usage: BufferUsages) -> Buffer {
     device.create_buffer(&BufferDescriptor {

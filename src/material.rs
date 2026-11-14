@@ -1,6 +1,5 @@
 use crate::{
-    CornFieldError, data::CornMaterialUniform, pipeline::CornPipelineCache, resource_allocator::*,
-    validation::CornValidator,
+    CornFieldError, data::CornMaterialUniform, pipeline::{CornLayout, CornPipelineCache}, util::resource_allocator::*
 };
 use bevy::{
     asset::AsAssetId,
@@ -56,8 +55,8 @@ impl Default for CornMaterial {
         }
     }
 }
-impl CornValidator for CornMaterial {
-    fn internally_valid(&self) -> Result<(), CornFieldError> {
+impl CornMaterial {
+    pub fn internally_valid(&self) -> Result<(), CornFieldError> {
         if !(self.max_distance >= 0.) || self.lod_distances.iter().any(|v| !(*v >= 0.)) {
             Err(CornFieldError::InvalidCutoffs)
         } else {
@@ -108,7 +107,6 @@ impl RenderAsset for PreparedCornMaterial {
             wireframe,
             debug_instance_colors,
         } = source_asset;
-        lod_distances.sort_by(f32::total_cmp);
         lod_distances.push(max_distance);
         let cutoff_count = lod_distances.len();
         let color = CornMaterialUniform::from(color);
@@ -135,7 +133,7 @@ impl RenderAsset for PreparedCornMaterial {
             });
             let bg = allocator.allocate_bindgroup(CornBindGroupDesc::new(
                 Some("CornMaterial BindGroup"),
-                pipelines.material_layout.clone(),
+                pipelines.get_layout(CornLayout::DrawMaterial).expect("Draw Material Layout was not initialized").clone(),
                 vec![(0, CornBindGroupResource::ManagedBuffer(ub))],
             ));
             // Record ownership

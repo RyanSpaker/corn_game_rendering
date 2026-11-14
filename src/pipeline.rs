@@ -1,15 +1,10 @@
 //! Corn Rendering Pipeline
-use crate::data::shaders::*;
+use crate::{data::shaders::*, util::validation::{GPU_COMPACTION_REQS, GPU_GENERATION_REQS, SystemFeatures}};
 use bevy::{
-    asset::AsAssetId,
-    mesh::MeshVertexBufferLayoutRef,
-    pbr::{MeshPipeline, MeshPipelineKey, MeshPipelineSystems},
-    prelude::*,
-    render::{
+    asset::AsAssetId, mesh::MeshVertexBufferLayoutRef, pbr::{MeshPipeline, MeshPipelineKey, MeshPipelineSystems}, platform::collections::HashMap, prelude::*, render::{
         RenderApp, RenderStartup, init_gpu_resource,
         render_asset::{PrepareAssetError, RenderAsset, RenderAssetPlugin},
         render_resource::*,
-        renderer::{RenderAdapter, RenderDevice},
     },
 };
 
@@ -96,83 +91,108 @@ pub struct DrawKey {
     pub instance_debug: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CornLayout{
+    Generate,
+    Cull,
+    Scan,
+    DrawMaterial
+}
+impl CornLayout{
+    pub fn add_layout(&self, cache: &PipelineCache, layouts: &mut HashMap<Self, BindGroupLayout>){
+        let layout = match self{
+            Self::Generate => GENERATE_SHADER.get_bindgroup_layout(cache),
+            Self::Cull => CULL_SHADER.get_bindgroup_layout(cache),
+            Self::Scan => SCAN_SHADER.get_bindgroup_layout(cache),
+            Self::DrawMaterial => cache.get_bind_group_layout(&draw_material_layout())
+        };
+        layouts.insert(*self, layout);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CornComputePipeline{
+    Generate{hexagonal: bool},
+    Scan,
+    Vote,
+    Finalize,
+    Compact
+}
+
 #[derive(Resource)]
 pub struct CornPipelineCache {
-    pub generate_layout: BindGroupLayout,
-    pub cull_layout: BindGroupLayout,
-    pub scan_layout: BindGroupLayout,
+    layouts: HashMap<CornLayout, BindGroupLayout>,
+    pipelines: HashMap<CornComputePipeline, CachedComputePipelineId>,
 
-    pub mesh_pipeline: MeshPipeline,
-    pub material_layout: BindGroupLayout,
-    pub mesh_layout: BindGroupLayoutDescriptor,
-
-    pub draw_shader: Handle<Shader>,
-
-    pub generate_pipelines: [CachedComputePipelineId; 2],
-    pub cull_pipelines: [CachedComputePipelineId; 3],
-    pub scan_pipelines: CachedComputePipelineId,
+    draw_shader: Handle<Shader>,
+    mesh_pipeline: MeshPipeline,
+    mesh_layout: BindGroupLayoutDescriptor,
+}
+impl CornPipelineCache{
+    fn queue_generate_pipelines(&mut self, cache: &PipelineCache, server: &AssetServer){
+        self.pipelines.extend([(
+            CornComputePipeline::Generate { hexagonal: true }, 
+            GENERATE_SHADER.get_compute_pipelines(cache, server, ShaderDefs::Generate { hexagonal: true }.into())[0]
+        ), (
+            CornComputePipeline::Generate { hexagonal: false }, 
+            GENERATE_SHADER.get_compute_pipelines(cache, server, ShaderDefs::Generate { hexagonal: false }.into())[0]
+        )].into_iter());
+    }
+    fn queue_compact_pipelines(&mut self, cache: &PipelineCache, server: &AssetServer){
+        let cull_pipelines = CULL_SHADER.get_compute_pipelines(cache, server, vec![]);
+        let scan_pipeline = SCAN_SHADER.get_compute_pipelines(cache, server, vec![])[0];
+        self.pipelines.extend([
+            (CornComputePipeline::Vote, cull_pipelines[0]),
+            (CornComputePipeline::Finalize, cull_pipelines[1]),
+            (CornComputePipeline::Compact, cull_pipelines[2]),
+            (CornComputePipeline::Scan, scan_pipeline),
+        ].into_iter());
+    }
+    pub fn get_layout(&self, layout: CornLayout) -> Option<&BindGroupLayout>{
+        self.layouts.get(&layout)
+    }
+    pub fn layout(&self, layout: CornLayout) -> &BindGroupLayout{
+        self.layouts.get(&layout).expect(format!("Layout: {:?} was not initialized", layout).as_str())
+    }
+    pub fn get_compute_pipeline(&self, pipeline: CornComputePipeline) -> Option<&CachedComputePipelineId>{
+        self.pipelines.get(&pipeline)
+    }
+    pub fn compute_pipeline(&self, pipeline: CornComputePipeline) -> &CachedComputePipelineId{
+        self.pipelines.get(&pipeline).expect(format!("Pipeline: {:?} was not initialized", pipeline).as_str())
+    }
+    pub fn mesh_layout(&self) -> &BindGroupLayoutDescriptor {&self.mesh_layout}
 }
 impl FromWorld for CornPipelineCache {
     fn from_world(world: &mut World) -> Self {
+        world.init_resource::<SystemFeatures>();
         let server = world.resource::<AssetServer>();
         let cache = world.resource::<PipelineCache>();
-        let limits = world.resource::<RenderDevice>().limits();
-        let adapter = world.resource::<RenderAdapter>();
-        let compute = adapter
-            .get_downlevel_capabilities()
-            .flags
-            .contains(DownlevelFlags::COMPUTE_SHADERS)
-            && limits.max_storage_buffers_per_shader_stage >= 1
-            && limits.max_compute_invocations_per_workgroup >= 128
-            && limits.max_compute_workgroup_size_x >= 128;
-        let compact = compute
-            && limits.max_storage_buffers_per_shader_stage >= 8
-            && limits.max_compute_workgroup_storage_size >= 1024;
-        Self {
-            generate_layout: cache.get_bind_group_layout(&if compute {
-                GENERATE_SHADER.get_layout_desc()
-            } else {
-                BindGroupLayoutDescriptor::new("corn compute unavailable", &[])
-            }),
-            cull_layout: cache.get_bind_group_layout(&if compact {
-                CULL_SHADER.get_layout_desc()
-            } else {
-                BindGroupLayoutDescriptor::new("corn compute unavailable", &[])
-            }),
-            scan_layout: cache.get_bind_group_layout(&if compact {
-                SCAN_SHADER.get_layout_desc()
-            } else {
-                BindGroupLayoutDescriptor::new("corn compute unavailable", &[])
-            }),
+        let features = world.resource::<SystemFeatures>();
 
+        let mut corn_cache = Self{
+            layouts: HashMap::with_capacity(4),
+            pipelines: HashMap::with_capacity(6),
             mesh_pipeline: world.resource::<MeshPipeline>().clone(),
-            mesh_layout: draw_mesh_layout(
-                &world.resource::<MeshPipeline>().mesh_layouts.model_only,
-            ),
-            material_layout: cache.get_bind_group_layout(&draw_material_layout()),
-            draw_shader: bevy::asset::load_embedded_asset!(server, "shaders/draw.wgsl"),
-            generate_pipelines: [true, false].map(|hexagonal| {
-                if compute {
-                    GENERATE_SHADER.get_compute_pipelines(
-                        cache,
-                        server,
-                        ShaderDefs::Generate { hexagonal }.into(),
-                    )[0]
-                } else {
-                    CachedComputePipelineId::INVALID
-                }
-            }),
-            cull_pipelines: if compact {
-                CULL_SHADER.get_compute_pipelines(cache, server, vec![])
-            } else {
-                [CachedComputePipelineId::INVALID; 3]
-            },
-            scan_pipelines: if compact {
-                SCAN_SHADER.get_compute_pipelines(cache, server, vec![])[0]
-            } else {
-                CachedComputePipelineId::INVALID
-            },
+            mesh_layout: draw_mesh_layout(&world.resource::<MeshPipeline>().mesh_layouts.model_only),
+            draw_shader: draw_shader(server),
+        };
+
+        if features.is_supported(GPU_GENERATION_REQS.iter()) {
+            CornLayout::Generate.add_layout(cache, &mut corn_cache.layouts);
+            corn_cache.queue_generate_pipelines(cache, server);
         }
+        if features.is_supported(GPU_COMPACTION_REQS.iter()){
+            CornLayout::Scan.add_layout(cache, &mut corn_cache.layouts);
+            CornLayout::Cull.add_layout(cache, &mut corn_cache.layouts);
+            corn_cache.queue_compact_pipelines(cache, server);            
+        }
+
+        corn_cache.layouts.insert(
+            CornLayout::DrawMaterial, 
+            cache.get_bind_group_layout(&draw_material_layout())
+        );
+
+        corn_cache
     }
 }
 impl SpecializedMeshPipeline for CornPipelineCache {

@@ -138,13 +138,9 @@ impl CornMaterialUniform {
 
 /// Shader descriptions shared by allocation and pipeline specialization.
 pub mod shaders {
-    use crate::data::CornData;
+    use crate::{data::CornData};
     use bevy::{
-        asset::{AssetPath, embedded_path},
-        mesh::{MeshVertexBufferLayoutRef, VertexBufferLayout},
-        prelude::*,
-        render::render_resource::*,
-        shader::ShaderDefVal,
+        asset::{AssetPath, embedded_path}, mesh::{MeshVertexBufferLayoutRef, VertexBufferLayout}, prelude::*, render::render_resource::*, shader::ShaderDefVal,
     };
 
     #[derive(Debug, Clone, Copy)]
@@ -371,6 +367,10 @@ pub mod shaders {
         }
     }
 
+    pub fn draw_shader(asset_server: &AssetServer) -> Handle<Shader>{
+        bevy::asset::load_embedded_asset!(asset_server, "shaders/draw.wgsl")
+    }
+    
     /// Let PBR specialize its view layouts and shader definitions from the view
     /// key, including lighting, tonemapping and uniform-buffer fallbacks.
     pub fn draw_pipeline(
@@ -394,8 +394,7 @@ pub mod shaders {
         let defs: Vec<ShaderDefVal> = ShaderDefs::Draw {
             lod_debug: key.lod_debug,
             instance_debug: key.instance_debug,
-        }
-        .into();
+        }.into();
         descriptor.vertex.shader_defs.extend(defs.clone());
         let fragment = descriptor.fragment.as_mut().unwrap();
         fragment.shader = shader;
