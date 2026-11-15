@@ -1,5 +1,5 @@
-// Mirrors data::CornData (32 bytes).
-struct CornData { offset: vec3<f32>, scale: f32, rotation: vec2<f32>, uuid: u32, enabled: u32 }
+import super::corn::{CornData, random};
+
 struct Generation {
     // even columns, odd columns, count, seed
     dimensions: vec4<u32>,
@@ -9,11 +9,7 @@ struct Generation {
 }
 @group(0) @binding(0) var<uniform> config: Generation;
 @group(0) @binding(1) var<storage, read_write> instances: array<CornData>;
-fn hash(value: u32) -> u32 {
-    var x = value; x ^= x >> 16u; x *= 0x7feb352du;
-    x ^= x >> 15u; x *= 0x846ca68bu; return x ^ (x >> 16u);
-}
-fn random(value: u32) -> f32 { return f32(hash(value) & 0x00ffffffu) / 16777216.0; }
+
 @compute @workgroup_size(128)
 fn generate(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
     let id = (group.x + group.y * groups.x) * 128u + lane;

@@ -97,7 +97,7 @@ fn read(app: &App, source: &Buffer) -> Vec<u8> {
     });
     device.poll(PollType::wait_indefinitely()).unwrap();
     rx.recv().unwrap().unwrap();
-    let bytes = target.slice(..).get_mapped_range().to_vec();
+    let bytes = target.slice(..).get_mapped_range().unwrap().to_vec();
     target.unmap();
     bytes
 }
@@ -172,7 +172,7 @@ fn read_pixels(app: &App, camera: Entity) -> Vec<u8> {
     });
     device.poll(PollType::wait_indefinitely()).unwrap();
     rx.recv().unwrap().unwrap();
-    let bytes = target.slice(..).get_mapped_range().to_vec();
+    let bytes = target.slice(..).get_mapped_range().unwrap().to_vec();
     target.unmap();
     bytes
 }

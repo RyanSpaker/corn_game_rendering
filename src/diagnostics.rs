@@ -1,9 +1,9 @@
-use bevy::{prelude::*, render::extract_resource::ExtractResource};
+use bevy::{prelude::*, render::{RenderApp, extract_resource::ExtractResource}};
 
 /// Inspector-editable quality budget and logging. CPU/GPU pass times and GPU
 /// counts are also published to DiagnosticsStore by RenderDiagnosticsPlugin.
 #[derive(Resource, Reflect, Clone, ExtractResource)]
-#[reflect(Resource)]
+#[reflect(Resource)] #[extract_app(RenderApp)]
 pub struct CornRenderSettings {
     pub max_instances_per_field: u32,
     pub performance_logging: bool,

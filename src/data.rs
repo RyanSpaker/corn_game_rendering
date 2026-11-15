@@ -368,7 +368,7 @@ pub mod shaders {
     }
 
     pub fn draw_shader(asset_server: &AssetServer) -> Handle<Shader>{
-        bevy::asset::load_embedded_asset!(asset_server, "shaders/draw.wgsl")
+        bevy::asset::load_embedded_asset!(asset_server, "shaders/draw.wesl")
     }
     
     /// Let PBR specialize its view layouts and shader definitions from the view

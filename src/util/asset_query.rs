@@ -60,6 +60,10 @@ unsafe impl<T: AsAssetId> WorldQuery for AssetOf<T>{
         unsafe { <&T as WorldQuery>::set_archetype(&mut fetch.component, &state.component, archetype, table) };
     }
 
+    fn update_archetypes(state: &mut Self::State, world: bevy::ecs::world::unsafe_world_cell::UnsafeWorldCell) {
+        <&T as WorldQuery>::update_archetypes(&mut state.component, world);
+    }
+
     unsafe fn set_table<'w>(
         fetch: &mut Self::Fetch<'w>,
         state: &Self::State,

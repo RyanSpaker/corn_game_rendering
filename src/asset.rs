@@ -105,7 +105,7 @@ pub struct CornAsset {
 impl CornAsset {
     pub fn new(mesh: Handle<Mesh>, lod_info: Vec<CornLOD>, geometry: &Mesh) -> Self {
         let aabb = geometry
-            .compute_aabb()
+            .get_aabb()
             .unwrap_or(Aabb::from_min_max(Vec3::ZERO, Vec3::ZERO));
         let radius = geometry
             .attribute(Mesh::ATTRIBUTE_POSITION)

@@ -1,4 +1,5 @@
-struct CornData { offset: vec3<f32>, scale: f32, rotation: vec2<f32>, uuid: u32, enabled: u32 }
+import super::corn::{CornData, Indirect};
+
 struct Cull {
     world_from_field: mat4x4<f32>,
     planes: array<vec4<f32>, 6>,
@@ -7,7 +8,7 @@ struct Cull {
     dimensions: vec4<u32>,
     mesh_offsets: vec4<u32>,
 }
-struct Indirect { index_count: u32, instance_count: u32, first_index: u32, base_vertex: i32, first_instance: u32 }
+
 @group(0) @binding(0) var<uniform> config: Cull;
 @group(0) @binding(1) var<storage, read> instances: array<CornData>;
 // The three prefix arrays: per-instance, per-256 instances, per-256 chunks.

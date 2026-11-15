@@ -1,9 +1,7 @@
 //! Main-world API and deterministic stage-one reference algorithms.
 use crate::{CornFieldError, algorithms::GenerationGrid, data::CornData};
 use bevy::{
-    camera::visibility::{VisibilityClass, add_visibility_class},
-    prelude::*,
-    render::sync_component::{SyncComponent, SyncComponentPlugin},
+    camera::visibility::{VisibilityClass, add_visibility_class}, prelude::*, render::{RenderApp, sync_component::{SyncComponent, SyncComponentPlugin}},
 };
 
 /// Corn Field Description Component
@@ -116,7 +114,7 @@ impl FieldSpacing {
     }
 }
 
-impl SyncComponent for CornField {
+impl SyncComponent<RenderApp> for CornField {
     type Target = crate::render::ExtractedCornField;
 }
 

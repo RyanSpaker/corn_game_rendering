@@ -11,35 +11,19 @@ use bevy::{
     core_pipeline::{
         core_3d::{Opaque3d, Opaque3dBatchSetKey, Opaque3dBinKey, main_opaque_pass_3d},
         schedule::{Core3d, Core3dSystems},
-    },
-    ecs::system::{
+    }, ecs::system::{
         SystemParam, SystemParamItem,
         lifetimeless::{Read, SRes},
-    },
-    pbr::{
+    }, extract::MainEntityHashSet, pbr::{
         MeshPipelineKey, MeshTransforms, MeshUniform, SetMeshViewBindGroup,
         SetMeshViewBindingArrayBindGroup, ViewKeyCache,
-    },
-    platform::collections::{HashMap, HashSet},
-    prelude::*,
-    render::{
-        Extract, GpuResourceAppExt, Render, RenderApp, RenderSystems,
-        camera::{DirtySpecializations, PendingQueues},
-        diagnostic::RecordDiagnostics,
-        extract_resource::ExtractResourcePlugin,
-        mesh::{RenderMesh, RenderMeshBufferInfo, allocator::MeshAllocator},
-        render_asset::RenderAssets,
-        render_phase::{
+    }, platform::collections::{HashMap, HashSet}, prelude::*, render::{
+        Extract, GpuResourceAppExt, Render, RenderApp, RenderSystems, camera::{DirtySpecializations, PendingQueues}, diagnostic::RecordDiagnostics, extract_resource::ExtractResourcePlugin, material_bind_groups::MaterialBindGroupSlot, mesh::{RenderMesh, RenderMeshBufferInfo, allocator::MeshAllocator}, render_asset::RenderAssets, render_phase::{
             AddRenderCommand, BinnedRenderPhaseType, DrawFunctions, InputUniformIndex, PhaseItem,
             RenderCommand, RenderCommandResult, SetItemPipeline, TrackedRenderPass,
             ViewBinnedRenderPhases,
-        },
-        render_resource::*,
-        renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
-        sync_world::{MainEntity, RenderEntity},
-        view::{ExtractedView, RenderVisibleEntities},
-    },
-    tasks::{AsyncComputeTaskPool, Task, block_on, futures::check_ready},
+        }, render_resource::*, renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery}, sync_world::{MainEntity, RenderEntity}, view::{ExtractedView, RenderVisibleEntities},
+    }, tasks::{AsyncComputeTaskPool, Task, block_on, futures::check_ready},
 };
 use std::sync::Arc;
 
@@ -104,11 +88,12 @@ fn extract_fields(
                 flags: bevy::pbr::MeshFlags::SHADOW_RECEIVER.bits(),
             },
             0,
-            bevy::pbr::MaterialBindGroupSlot(0),
+            MaterialBindGroupSlot(0),
             None,
             None,
             None,
             None,
+            None
         );
         let mesh_index = uniforms.push(uniform);
         let radius = models
@@ -183,6 +168,7 @@ fn queue_fields(
     mut phases: ResMut<ViewBinnedRenderPhases<Opaque3d>>,
     mut pending: ResMut<PendingCornQueues>,
     device: Res<RenderDevice>,
+    mut mesh_instances_queued_this_iteration_scratch_space: Local<MainEntityHashSet>,
 ) {
     prepasses.generation.clear();
     prepasses.culling.clear();
@@ -207,7 +193,10 @@ fn queue_fields(
         }
         let pending = pending.prepare_for_new_frame(view.retained_view_entity);
         for (&entity, &main) in
-            dirty.iter_to_queue(view.retained_view_entity, visible, &pending.prev_frame)
+            dirty.iter_to_queue(
+                view.retained_view_entity, visible, &pending.prev_frame, 
+                &mut mesh_instances_queued_this_iteration_scratch_space
+            )
         {
             let Ok((field, stored, invalid)) = fields.get(entity) else {
                 continue;
