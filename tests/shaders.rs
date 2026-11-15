@@ -42,7 +42,10 @@ fn compute_shaders_validate() {
 fn draw_bindings_and_vertex_formats_match_shader_contract() {
     use bevy::{
         pbr::MeshUniform,
-        render::{render_resource::*, settings::WgpuLimits},
+        render::{
+            mesh::MeshMetadata, render_resource::*, settings::WgpuLimits,
+            storage_buffers_are_unsupported,
+        },
     };
     use corn_game_rendering::data::shaders::{
         draw_instance_layout, draw_material_layout, draw_mesh_layout,
@@ -51,17 +54,33 @@ fn draw_bindings_and_vertex_formats_match_shader_contract() {
         WgpuLimits::default(),
         WgpuLimits::downlevel_webgl2_defaults(),
     ] {
+        let metadata = if storage_buffers_are_unsupported(&limits) {
+            binding_types::uniform_buffer_sized(
+                false,
+                BufferSize::new(size_of::<MeshMetadata>() as u64),
+            )
+        } else {
+            binding_types::storage_buffer_read_only::<MeshMetadata>(false)
+        };
         let base = BindGroupLayoutDescriptor::new(
             "mesh",
-            &BindGroupLayoutEntries::sequential(
-                ShaderStages::VERTEX_FRAGMENT,
-                (GpuArrayBuffer::<MeshUniform>::binding_layout(&limits),),
+            &BindGroupLayoutEntries::with_indices(
+                ShaderStages::VERTEX,
+                (
+                    (
+                        0,
+                        GpuArrayBuffer::<MeshUniform>::binding_layout(&limits)
+                            .visibility(ShaderStages::VERTEX_FRAGMENT),
+                    ),
+                    (9, metadata),
+                ),
             ),
         );
         let mesh = draw_mesh_layout(&base);
         assert_eq!(mesh.entries[0], base.entries[0]);
-        assert_eq!(mesh.entries[1].binding, 10);
-        assert_eq!(mesh.entries.len(), 2);
+        assert_eq!(mesh.entries[1], base.entries[1]);
+        assert_eq!(mesh.entries[2].binding, 10);
+        assert_eq!(mesh.entries.len(), 3);
     }
     let material = draw_material_layout();
     assert_eq!(material.entries[0].binding, 0);

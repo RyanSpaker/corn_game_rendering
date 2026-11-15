@@ -333,6 +333,7 @@ pub mod shaders {
         device: &bevy::render::renderer::RenderDevice,
         layout: &BindGroupLayout,
         mesh: BindingResource<'_>,
+        metadata: &Buffer,
         field: &Buffer,
     ) -> BindGroup {
         device.create_bind_group(
@@ -342,6 +343,10 @@ pub mod shaders {
                 BindGroupEntry {
                     binding: 0,
                     resource: mesh,
+                },
+                BindGroupEntry {
+                    binding: 9,
+                    resource: metadata.as_entire_binding(),
                 },
                 BindGroupEntry {
                     binding: 10,

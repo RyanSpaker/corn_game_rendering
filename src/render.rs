@@ -18,7 +18,7 @@ use bevy::{
         MeshPipelineKey, MeshTransforms, MeshUniform, SetMeshViewBindGroup,
         SetMeshViewBindingArrayBindGroup, ViewKeyCache,
     }, platform::collections::{HashMap, HashSet}, prelude::*, render::{
-        Extract, GpuResourceAppExt, Render, RenderApp, RenderSystems, camera::{DirtySpecializations, PendingQueues}, diagnostic::RecordDiagnostics, extract_resource::ExtractResourcePlugin, material_bind_groups::MaterialBindGroupSlot, mesh::{RenderMesh, RenderMeshBufferInfo, allocator::MeshAllocator}, render_asset::RenderAssets, render_phase::{
+        Extract, GpuResourceAppExt, Render, RenderApp, RenderSystems, camera::{DirtySpecializations, PendingQueues}, diagnostic::RecordDiagnostics, extract_resource::ExtractResourcePlugin, material_bind_groups::MaterialBindGroupSlot, mesh::{MeshMetadataFallbackBuffer, RenderMesh, RenderMeshBufferInfo, allocator::MeshAllocator}, render_asset::RenderAssets, render_phase::{
             AddRenderCommand, BinnedRenderPhaseType, DrawFunctions, InputUniformIndex, PhaseItem,
             RenderCommand, RenderCommandResult, SetItemPipeline, TrackedRenderPass,
             ViewBinnedRenderPhases,
@@ -1023,19 +1023,29 @@ fn prepare_uniforms(
 }
 fn prepare_draw_bindgroups(
     uniforms: Res<CornMeshUniforms>,
+    models: Res<RenderAssets<PreparedCornAsset>>,
+    mesh_allocator: Res<MeshAllocator>,
+    metadata_fallback: Res<MeshMetadataFallbackBuffer>,
     cache: Res<CornPipelineCache>,
     pipelines: Res<PipelineCache>,
     device: Res<RenderDevice>,
     allocator: Res<CornResourceAllocator>,
-    mut fields: Query<&mut StoredCornField>,
+    mut fields: Query<(&ExtractedCornField, &mut StoredCornField)>,
 ) {
-    for mut field in &mut fields {
+    for (extracted, mut field) in &mut fields {
         field.draw_bindgroup = uniforms.binding().and_then(|mesh| {
+            let model = models.get(extracted.model)?;
+            // Uncompressed meshes may have no metadata allocation.
+            let metadata = mesh_allocator
+                .mesh_metadata_slice(&model.mesh)
+                .map(|slice| slice.buffer)
+                .unwrap_or(&metadata_fallback.buffer);
             let uniform = allocator.get_buffer(&field.draw_uniform)?;
             Some(crate::data::shaders::draw_mesh_bind_group(
                 &device,
                 &pipelines.get_bind_group_layout(&cache.mesh_layout()),
                 mesh,
+                metadata,
                 uniform,
             ))
         });
