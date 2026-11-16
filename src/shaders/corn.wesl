@@ -19,4 +19,6 @@ fn hash(value: u32) -> u32 {
     x ^= x >> 15u; x *= 0x846ca68bu; return x ^ (x >> 16u);
 }
 
-fn random(value: u32) -> f32 { return f32(hash(value) & 0x00ffffffu) / 16777216.0; }
+fn get_random(value: u32) -> f32 { 
+    return f32(hash(value) & 0x00ffffffu) / 16777216.0; 
+}

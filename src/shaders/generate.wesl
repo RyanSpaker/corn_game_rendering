@@ -1,4 +1,4 @@
-import super::corn::{CornData, random};
+import super::corn::{CornData, get_random};
 
 struct Generation {
     // even columns, odd columns, count, seed
@@ -27,14 +27,14 @@ fn generate(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) g
     }
     let spacing = config.spacing_jitter.xy;
     let jitter = config.spacing_jitter.z;
-    let angle = random(seed + 3u) * 6.283185307179586;
+    let angle = get_random(seed + 3u) * 6.283185307179586;
     instances[id] = CornData(
         config.origin.xyz + vec3<f32>(
-            x * spacing.x + (random(seed) - 0.5) * jitter * spacing.x, 
+            x * spacing.x + (get_random(seed) - 0.5) * jitter * spacing.x, 
             0.0,
-            z * spacing.y + (random(seed + 1u) - 0.5) * jitter * spacing.y
+            z * spacing.y + (get_random(seed + 1u) - 0.5) * jitter * spacing.y
         ),
-        config.scale_range.x + random(seed + 2u) * (config.scale_range.y - config.scale_range.x),
+        config.scale_range.x + get_random(seed + 2u) * (config.scale_range.y - config.scale_range.x),
         vec2<f32>(sin(angle), cos(angle)), 
         id, 
         1u

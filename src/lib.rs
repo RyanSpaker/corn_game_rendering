@@ -2,7 +2,7 @@
 #![recursion_limit = "256"]
 pub mod algorithms;
 pub mod asset;
-pub mod data;
+pub mod uniforms;
 pub mod diagnostics;
 pub mod extract;
 pub mod field;
@@ -10,6 +10,7 @@ pub mod material;
 pub mod pipeline;
 pub mod render;
 pub mod util;
+pub mod shaders;
 mod dev;
 
 use bevy::{asset::embedded_asset, prelude::*, render::diagnostic::RenderDiagnosticsPlugin, shader::load_shader_library};
@@ -41,6 +42,7 @@ impl Plugin for CornRenderingPlugin {
         extract::install(app);
         diagnostics::install(app);
         render::install(app);
+        shaders::install(app);
         
         dev::inspector::register(app);
     }
@@ -50,7 +52,7 @@ pub mod prelude {
     pub use crate::{
         CornRenderingPlugin,
         asset::{CornAsset, CornAssetPlugin, CornLOD, CornModel, DefaultCornModel},
-        data::CornData,
+        uniforms::CornData,
         diagnostics::CornRenderSettings,
         dev::diagnostics_overlay::CornDiagnosticsPlugin,
         field::{CornField, FieldDesc, FieldSpacing},

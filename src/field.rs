@@ -1,5 +1,5 @@
 //! Main-world API and deterministic stage-one reference algorithms.
-use crate::{CornFieldError, algorithms::GenerationGrid, data::CornData};
+use crate::{CornFieldError, algorithms::GenerationGrid, uniforms::CornData};
 use bevy::{
     camera::visibility::{VisibilityClass, add_visibility_class}, prelude::*, render::{RenderApp, sync_component::{SyncComponent, SyncComponentPlugin}},
 };

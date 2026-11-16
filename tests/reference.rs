@@ -6,7 +6,7 @@ use corn_game_rendering::{
         generate_instances as generate_instances_async, resolve_lod_distances,
     },
     asset::CornLOD,
-    data::{CornData, CornIndirect},
+    uniforms::{CornData, CornIndirect},
     field::*,
     material::CornMaterial,
     pipeline::*,

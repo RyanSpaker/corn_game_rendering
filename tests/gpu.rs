@@ -16,7 +16,7 @@ use bevy::{
 use corn_game_rendering::{
     algorithms::{compact_instances, frustum_planes, generate_instances},
     asset::PreparedCornAsset,
-    data::{CornData, CornIndirect},
+    uniforms::{CornData, CornIndirect},
     material::PreparedCornMaterial,
     prelude::*,
     render::{
@@ -339,7 +339,7 @@ fn verify(app: &App, entity: Entity) {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter"]
+//#[ignore = "requires a GPU adapter"]
 fn headless_pipeline_and_backend_changes() {
     let mut app = app();
     let cameras = cameras(&mut app);
@@ -424,7 +424,7 @@ fn headless_pipeline_and_backend_changes() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter"]
+//#[ignore = "requires a GPU adapter"]
 fn invalid_assets_retry_and_resource_cleanup() {
     let mut app = app();
     cameras(&mut app);
@@ -503,7 +503,7 @@ fn invalid_assets_retry_and_resource_cleanup() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter"]
+//#[ignore = "requires a GPU adapter"]
 fn hex_procedural_and_scan_boundaries() {
     let mut app = app();
     cameras(&mut app);
@@ -545,7 +545,7 @@ fn hex_procedural_and_scan_boundaries() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter"]
+//#[ignore = "requires a GPU adapter"]
 fn delayed_material_manual_resize_and_camera_removal() {
     let mut app = app();
     let cameras = cameras(&mut app);
@@ -655,7 +655,7 @@ mod main_program {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter"]
+//#[ignore = "requires a GPU adapter"]
 fn main_program_large_field_stays_visible() {
     use bevy::{
         camera::primitives::Aabb,
@@ -825,7 +825,7 @@ fn main_program_large_field_stays_visible() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter"]
+//#[ignore = "requires a GPU adapter"]
 fn retained_queue_preserves_corn_and_pbr_meshes() {
     use bevy::{
         core_pipeline::core_3d::Opaque3d,
@@ -913,7 +913,7 @@ fn retained_queue_preserves_corn_and_pbr_meshes() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter"]
+//#[ignore = "requires a GPU adapter"]
 fn frustum_culling_selects_known_instances_after_camera_moves() {
     let mut app = app();
     let cameras = cameras(&mut app);
@@ -992,7 +992,7 @@ fn frustum_culling_selects_known_instances_after_camera_moves() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter"]
+//#[ignore = "requires a GPU adapter"]
 fn loaded_model_renders_each_lod() {
     let mut app = app();
     let cameras = cameras(&mut app);
@@ -1039,7 +1039,7 @@ fn loaded_model_renders_each_lod() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter"]
+//#[ignore = "requires a GPU adapter"]
 fn indirect_draws_render_large_late_lods() {
     let mut app = app();
     let cameras = cameras(&mut app);
@@ -1075,7 +1075,7 @@ fn indirect_draws_render_large_late_lods() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter"]
+//#[ignore = "requires a GPU adapter"]
 fn changed_fields_validate_before_queue_and_recover() {
     use bevy::{core_pipeline::core_3d::Opaque3d, render::render_phase::ViewBinnedRenderPhases};
     use corn_game_rendering::render::CornPrepassPhases;
@@ -1169,7 +1169,7 @@ fn changed_fields_validate_before_queue_and_recover() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter"]
+//[ignore = "requires a GPU adapter"]
 fn pbr_lighting_and_draw_variants() {
     let mut app = app();
     let cameras = cameras(&mut app);

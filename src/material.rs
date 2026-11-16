@@ -1,5 +1,5 @@
 use crate::{
-    CornFieldError, data::CornMaterialUniform, pipeline::{CornLayout, CornPipelineCache}, util::resource_allocator::*
+    CornFieldError, uniforms::CornMaterialUniform, shaders::{CornLayout, CornPipelineCache}, util::resource_allocator::*
 };
 use bevy::{
     asset::AsAssetId,

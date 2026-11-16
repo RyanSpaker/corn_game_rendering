@@ -1,11 +1,17 @@
 //! Corn's retained opaque phase, preparation stages, and Core3d compute prepass.
 use crate::{
-    algorithms::{compact_instances, frustum_planes, generate_instances, transform_stretch}, asset::{CornAsset, CornLOD, CornModel, PreparedCornAsset}, data::{CornData, CornIndirect, CullUniform, DrawFieldUniform, GenerationUniform, ScanUniform}, diagnostics::CornRenderSettings, field::{CornField, FieldSpacing}, material::{CornMaterial, CornMaterialHandle, PreparedCornMaterial}, pipeline::{
-        CornComputePipeline, CornDrawMode, CornGenerator, CornLayout, CornPipeline, CornPipelineCache, CornPipelineConfig, DrawKey, GenerationBackend,
-    }, util::resource_allocator::{
+    algorithms::{compact_instances, frustum_planes, generate_instances, transform_stretch}, 
+    asset::{CornAsset, CornLOD, CornModel, PreparedCornAsset}, 
+    uniforms::{CornData, CornIndirect, CullUniform, DrawFieldUniform, GenerationUniform, ScanUniform}, 
+    diagnostics::CornRenderSettings, field::{CornField, FieldSpacing}, 
+    material::{CornMaterial, CornMaterialHandle, PreparedCornMaterial}, 
+    pipeline::{CornDrawMode, CornGenerator, CornPipeline, CornPipelineConfig, GenerationBackend}, 
+    util::resource_allocator::{
         BufferData, CornBindGroupDesc, CornBindGroupResource, CornBufferDesc,
         CornResourceAllocator, CornResourceId,
-    }, util::validation::{Requirement, SystemFeatures},
+    }, 
+    util::validation::{Requirement, SystemFeatures}, 
+    shaders::{CornComputePipeline, CornLayout, CornPipelineCache, DrawKey}
 };
 use bevy::{
     core_pipeline::{
@@ -1027,7 +1033,6 @@ fn prepare_draw_bindgroups(
     mesh_allocator: Res<MeshAllocator>,
     metadata_fallback: Res<MeshMetadataFallbackBuffer>,
     cache: Res<CornPipelineCache>,
-    pipelines: Res<PipelineCache>,
     device: Res<RenderDevice>,
     allocator: Res<CornResourceAllocator>,
     mut fields: Query<(&ExtractedCornField, &mut StoredCornField)>,
@@ -1041,9 +1046,9 @@ fn prepare_draw_bindgroups(
                 .map(|slice| slice.buffer)
                 .unwrap_or(&metadata_fallback.buffer);
             let uniform = allocator.get_buffer(&field.draw_uniform)?;
-            Some(crate::data::shaders::draw_mesh_bind_group(
+            Some(crate::shaders::get_mesh_bindgroup(
                 &device,
-                &pipelines.get_bind_group_layout(&cache.mesh_layout()),
+                &cache.mesh_layout(),
                 mesh,
                 metadata,
                 uniform,

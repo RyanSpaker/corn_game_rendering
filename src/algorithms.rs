@@ -2,7 +2,7 @@
 use crate::{
     CornFieldError,
     asset::{CornAsset, CornLOD},
-    data::{CornData, CornIndirect},
+    uniforms::{CornData, CornIndirect},
     field::{CornField, FieldDesc, FieldSpacing},
     material::CornMaterial,
 };
