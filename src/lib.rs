@@ -13,7 +13,7 @@ pub mod util;
 pub mod shaders;
 mod dev;
 
-use bevy::{asset::embedded_asset, prelude::*, render::diagnostic::RenderDiagnosticsPlugin, shader::load_shader_library};
+use bevy::{prelude::*, render::diagnostic::RenderDiagnosticsPlugin};
 use thiserror::Error;
 
 /// Add after DefaultPlugins. The model loader is installed if not already present.
@@ -27,11 +27,6 @@ impl Plugin for CornRenderingPlugin {
         if !app.is_plugin_added::<RenderDiagnosticsPlugin>() {
             app.add_plugins(RenderDiagnosticsPlugin);
         }
-        load_shader_library!(app, "shaders/corn.wesl");
-        embedded_asset!(app, "shaders/generate.wesl");
-        embedded_asset!(app, "shaders/cull.wesl");
-        embedded_asset!(app, "shaders/scan.wesl");
-        embedded_asset!(app, "shaders/draw.wesl");
 
         util::validation::install(app);
         util::resource_allocator::install(app);

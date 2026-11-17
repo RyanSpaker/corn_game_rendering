@@ -133,7 +133,7 @@ impl RenderAsset for PreparedCornMaterial {
             });
             let bg = allocator.allocate_bindgroup(CornBindGroupDesc::new(
                 Some("CornMaterial BindGroup"),
-                pipelines.get_layout(CornLayout::DrawMaterial).expect("Draw Material Layout was not initialized").clone(),
+                pipelines.layout(CornLayout::DrawMaterial).clone(),
                 vec![(0, CornBindGroupResource::ManagedBuffer(ub))],
             ));
             // Record ownership

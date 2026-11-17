@@ -1,17 +1,9 @@
 //! Corn's retained opaque phase, preparation stages, and Core3d compute prepass.
 use crate::{
-    algorithms::{compact_instances, frustum_planes, generate_instances, transform_stretch}, 
-    asset::{CornAsset, CornLOD, CornModel, PreparedCornAsset}, 
-    uniforms::{CornData, CornIndirect, CullUniform, DrawFieldUniform, GenerationUniform, ScanUniform}, 
-    diagnostics::CornRenderSettings, field::{CornField, FieldSpacing}, 
-    material::{CornMaterial, CornMaterialHandle, PreparedCornMaterial}, 
-    pipeline::{CornDrawMode, CornGenerator, CornPipeline, CornPipelineConfig, GenerationBackend}, 
-    util::resource_allocator::{
+    algorithms::{compact_instances, frustum_planes, generate_instances, transform_stretch}, asset::{CornAsset, CornLOD, CornModel, PreparedCornAsset}, diagnostics::CornRenderSettings, field::{CornField, FieldSpacing}, material::{CornMaterial, CornMaterialHandle, PreparedCornMaterial}, pipeline::{CornDrawMode, CornGenerator, CornPipeline, CornPipelineConfig, GenerationBackend}, shaders::{ComputeKey, CornLayout, CornPipelineCache, DrawKey}, uniforms::{CornData, CornIndirect, CullUniform, DrawFieldUniform, GenerationUniform, ScanUniform}, util::{resource_allocator::{
         BufferData, CornBindGroupDesc, CornBindGroupResource, CornBufferDesc,
         CornResourceAllocator, CornResourceId,
-    }, 
-    util::validation::{Requirement, SystemFeatures}, 
-    shaders::{CornComputePipeline, CornLayout, CornPipelineCache, DrawKey}
+    }, validation::{Requirement, SystemFeatures}}
 };
 use bevy::{
     core_pipeline::{
@@ -154,10 +146,20 @@ struct CornAssets<'w> {
     materials: Res<'w, RenderAssets<PreparedCornMaterial>>,
     pipelines: Res<'w, RenderAssets<CornPipelineConfig>>,
 }
+#[derive(SystemParam)]
+struct CornCaches<'w> {
+    cache: Res<'w, CornPipelineCache>,
+    pipeline_cache: Res<'w, PipelineCache>,
+    specialized: ResMut<'w, SpecializedMeshPipelines<CornPipelineCache>>,
+    compute_specialized: ResMut<'w, SpecializedComputePipelines<CornPipelineCache>>
+}
 fn queue_fields(
-    cache: Res<CornPipelineCache>,
-    pipeline_cache: Res<PipelineCache>,
-    mut specialized: ResMut<SpecializedMeshPipelines<CornPipelineCache>>,
+    CornCaches { 
+        cache, 
+        pipeline_cache, 
+        mut specialized, 
+        mut compute_specialized 
+    }: CornCaches,
     draw_functions: Res<DrawFunctions<Opaque3d>>,
     assets: CornAssets,
     meshes: Res<RenderAssets<RenderMesh>>,
@@ -282,12 +284,15 @@ fn queue_fields(
                 continue;
             }
             if field.generation_bindgroup.is_some() && !field.generated {
-                let hex = matches!(
+                let hexagonal = matches!(
                     extracted.field,
                     CornField::Generated(crate::field::FieldDesc {
                         spacing: FieldSpacing::Hex(_),
                         ..
                     })
+                );
+                let pipeline = compute_specialized.specialize(
+                    &pipeline_cache, &cache, ComputeKey::Generate { hexagonal }
                 );
                 prepasses
                     .generation
@@ -295,15 +300,27 @@ fn queue_fields(
                     .or_default()
                     .push(CornGeneration {
                         entity,
-                        pipeline: cache.compute_pipeline(CornComputePipeline::Generate { hexagonal: hex }).clone(),
+                        pipeline,
                     });
             }
             if field.resolved.gpu_compaction {
+                let vote = compute_specialized.specialize(
+                    &pipeline_cache, &cache, ComputeKey::Vote
+                );
+                let finalize = compute_specialized.specialize(
+                    &pipeline_cache, &cache, ComputeKey::Finalize
+                );
+                let compact = compute_specialized.specialize(
+                    &pipeline_cache, &cache, ComputeKey::Compact
+                );
+                let scan = compute_specialized.specialize(
+                    &pipeline_cache, &cache, ComputeKey::Scan
+                );
                 prepasses
                     .culling
                     .entry(camera)
                     .or_default()
-                    .push(CornCulling { entity });
+                    .push(CornCulling { entity, vote, finalize, compact, scan });
             }
         }
     }
@@ -1074,6 +1091,10 @@ pub struct CornGeneration {
 }
 pub struct CornCulling {
     pub entity: Entity,
+    pub vote: CachedComputePipelineId,
+    pub finalize: CachedComputePipelineId,
+    pub compact: CachedComputePipelineId,
+    pub scan: CachedComputePipelineId,
 }
 
 fn generation_prepass(
@@ -1136,7 +1157,6 @@ fn culling_prepass(
     fields: Query<&StoredCornField>,
     mut view_fields: ResMut<CornViewFields>,
     allocator: Res<CornResourceAllocator>,
-    cache: Res<CornPipelineCache>,
     pipelines: Res<PipelineCache>,
     device: Res<RenderDevice>,
     settings: Res<CornRenderSettings>,
@@ -1164,10 +1184,10 @@ fn culling_prepass(
             continue;
         };
         let (Some(vote), Some(finalize), Some(compact), Some(scan)) = (
-            pipelines.get_compute_pipeline(*cache.compute_pipeline(CornComputePipeline::Vote)),
-            pipelines.get_compute_pipeline(*cache.compute_pipeline(CornComputePipeline::Finalize)),
-            pipelines.get_compute_pipeline(*cache.compute_pipeline(CornComputePipeline::Compact)),
-            pipelines.get_compute_pipeline(*cache.compute_pipeline(CornComputePipeline::Scan)),
+            pipelines.get_compute_pipeline(item.vote),
+            pipelines.get_compute_pipeline(item.finalize),
+            pipelines.get_compute_pipeline(item.compact),
+            pipelines.get_compute_pipeline(item.scan),
         ) else {
             continue;
         };
