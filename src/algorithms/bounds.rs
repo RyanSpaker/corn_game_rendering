@@ -9,9 +9,14 @@ pub fn generated_bounds(
     model: &CornAsset,
 ) -> Option<Aabb> {
     let desc = field.field();
+    field.approx_instances().ok()?;
     // Horizontal
     let base_extents = FieldBase::from_field(field).half_extents();
-    let jitter_dist = desc.spacing.to_vec2()*desc.jitter.abs();
+    let spacing = desc.spacing.to_vec2();
+    let jitter_dist = Vec2::new(
+        if spacing.x.is_finite() {spacing.x} else {0.0},
+        if spacing.y.is_finite() {spacing.y} else {0.0},
+    )*desc.jitter.abs();
     let model_dist = model.radius * desc.scale_range.y.abs().max(desc.scale_range.x.abs());
     let flat_extents = base_extents+jitter_dist+model_dist;
     // Vertical

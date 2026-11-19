@@ -14,7 +14,7 @@ use bevy::{
     },
 };
 use corn_game_rendering::{
-    algorithms::{compact_instances, frustum_planes, generate_instances},
+    algorithms::compact::{compact_instances, frustum_planes},
     asset::PreparedCornAsset,
     uniforms::{CornData, CornIndirect},
     material::PreparedCornMaterial,
@@ -24,6 +24,8 @@ use corn_game_rendering::{
     },
     util::resource_allocator::CornResourceAllocator,
 };
+mod support;
+
 fn buffer(device: &RenderDevice, label: &'static str, size: u64, usage: BufferUsages) -> Buffer {
     device.create_buffer(&BufferDescriptor {
         label: Some(label),
@@ -262,7 +264,10 @@ fn verify(app: &App, entity: Entity) {
         .resource::<RenderAssets<PreparedCornAsset>>()
         .get(field.model)
         .unwrap();
-    let source = bevy::tasks::block_on(generate_instances(&field.field)).unwrap();
+    let source = match &field.field {
+        CornField::Generated(desc) if stored.resolved.gpu_generation => support::shader_instances(desc),
+        _ => bevy::tasks::block_on(support::generate_field(&field.field)).unwrap(),
+    };
     assert_eq!(stored.count as usize, source.len(), "completed instance count");
     let bytes = read(app, allocator.get_buffer(&stored.source).unwrap());
     let actual: &[CornData] = bytemuck::cast_slice(&bytes);
@@ -298,8 +303,11 @@ fn verify(app: &App, entity: Entity) {
         let clip = view
             .clip_from_world
             .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
+        let compaction_source = if state.gpu { &source } else {
+            stored.source_cpu.as_ref().expect("CPU compaction retains its own source").as_ref()
+        };
         let (expected, mut draws) = bevy::tasks::block_on(compact_instances(
-            &source,
+            compaction_source,
             field.world_from_field,
             view.world_from_view.translation(),
             &frustum_planes(clip),
@@ -537,10 +545,13 @@ fn hex_procedural_and_scan_boundaries() {
     app.world_mut()
         .entity_mut(entity)
         .insert(CornField::Generated(FieldDesc {
-            half_extents: Vec2::new(32768., 0.),
+            // Zero extent now selects FieldBase::Empty. A positive extent below
+            // the row spacing preserves this fixture's single row.
+            half_extents: Vec2::new(32768., 0.1),
             spacing: FieldSpacing::Hex(1.),
             ..default()
         }));
+    assert_eq!(app.world().get::<CornField>(entity).unwrap().instance_count().unwrap(), 65_537);
     wait_ready(&mut app, entity, 2);
     verify(&app, entity);
 }

@@ -1,7 +1,7 @@
 //! Corn's retained opaque phase, preparation stages, and Core3d compute prepass.
 use crate::{
     algorithms::{
-        MAX_CORN_INSTANCES, compact::{CompactionSettings, CompactionView, compact_with, frustum_planes, transform_stretch}, generate::{FieldBase, generate_instances},
+        compact::{CompactionSettings, CompactionView, compact_with, frustum_planes, transform_stretch}, generate::generate_instances,
     }, asset::{CornAsset, CornModel, PreparedCornAsset}, diagnostics::CornRenderSettings, field::{CornField, FieldSpacing, LoadedFieldDesc}, material::{CornMaterial, CornMaterialHandle, PreparedCornMaterial}, pipeline::{CornDrawMode, CornGenerator, CornPipeline, CornPipelineConfig, GenerationBackend}, shaders::{ComputeKey, CornLayout, CornPipelineCache, DrawKey}, uniforms::{CornData, CornIndirect, CullUniform, DrawFieldUniform, GenerationUniform, ScanUniform}, util::{
         resource_allocator::{
             BufferData, CornBindGroupDesc, CornBindGroupResource, CornBufferDesc,
@@ -568,9 +568,7 @@ fn validate_field(
     let count = match &field.field {
         CornField::Manual(_) => field.field.instance_count()? as u32,
         CornField::Generated(_) => {
-            let count = FieldBase::from_field(&field.loaded.as_ref().expect("resolved before preparation").as_view()).instance_count();
-            if count > MAX_CORN_INSTANCES as u64 {return Err(CornFieldError::CountOverflow);}
-            count as u32
+            field.loaded.as_ref().expect("resolved before preparation").as_view().approx_instances()?
         },
     };
     let bytes = u64::from(count.max(1)) * CornData::BYTES;

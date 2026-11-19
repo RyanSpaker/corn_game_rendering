@@ -148,40 +148,36 @@ Generation output is also shared between CPU compaction and deferred GPU uploads
 
 The algorithm modules separate these responsibilities:
 
-- `shape`: rectangles, circles, complete hexagonal rings, and `Auto` rectangles
-  inferred from transformed image/mesh bounds. Hexagonal shapes require hex spacing.
-- `generate`: separate rectangular-row, staggered-hex-row, and axial-ring walkers.
-  `generate_with` accepts a resolved shape and a carve predicate. Returning `true`
-  removes the candidate. Shape clipping precedes jitter; carving samples the jittered
-  X/Z position relative to `FieldDesc.center`. Surviving candidates keep their UUID
-  and random attributes, even when earlier candidates are removed.
-- `carve`: image sampling with scale/offset or stretching over shape bounds, plus
-  mesh triangles projected onto X/Z. Image scale is field units per pixel; mesh
-  scale multiplies mesh coordinates. Images use nearest-neighbor sampling; the
-  default mask removes linear red × alpha >= 0.5, with custom channels/thresholds
-  available through `sample`. Mesh masks cover the union of projected triangles.
-  Prepare mesh masks once on asset changes and share them with recurring jobs.
-- `bounds`: conservative bounds including jitter, model radius and scale, ignoring
-  carving. Count queries are O(1), exact for rectangular fields/rings and conservative
-  envelope estimates for circles. Use generation's returned length as the final count.
+- `generate`: `FieldBase` supplies centered rectangular and hexagonal grids,
+  hexagonal rings, singleton/empty layouts, and seeded random circles/squares.
+  `FieldShape` filters these sites before jitter; `PathCarver` filters the jittered
+  positions, with bilinear image sampling and configurable carve/keep colors.
+  `generate_instances` accepts a loaded view and selects these behaviors from it.
+- `bounds`: conservative model bounds including signed scale ranges and jitter.
+  `LoadedFieldDescView::approx_instances` checks the base count against the instance
+  limit before generation allocates storage.
 - `compact`: configurable stable scatter via `compact_by`, with visibility and LOD
-  selection in `compact_with`. Rendering caches `CompactionSettings` on changes;
-  each job copies only its small camera/transform snapshot and shares the settings.
+  selection in `compact_with`. Rendering caches `CompactionSettings` on changes.
 
-For example, algorithms can already generate a circular field with an image mask:
+For example, base iteration and shape filtering can be composed directly:
 
-```rust,no_run
+```rust
 use bevy::prelude::*;
-use corn_game_rendering::{field::*, algorithms::{generate::generate_with,
-    shape::FieldShape, carve::ImageCarver}};
+use corn_game_rendering::algorithms::generate::{FieldBase, FieldShape, PathCarver};
 
-async fn circular_field(desc: &FieldDesc, image: &Image) {
-    let view = LoadedFieldDescView::new(desc);
-    let shape = FieldShape::Circle { radius: 10. }.resolve(desc.spacing, None).unwrap();
-    let mask = ImageCarver::stretched(image, shape.bounds()).unwrap();
-    let instances = generate_with(&view, shape, |point| mask.carves(point)).await.unwrap();
-}
+let base = FieldBase::new_hexrect(&Vec2::splat(10.), 1.);
+let shape = FieldShape::Circle(10.);
+let carver = PathCarver::None;
+let sites: Vec<Vec2> = base.into_iter()
+    .filter(|point| shape.contains(point) && !carver.should_carve(point))
+    .collect();
+assert!(!sites.is_empty());
 ```
+
+The GPU uniform translates the base's centered origin, spacing, and checkerboard
+dimensions into the existing shader's alternating row representation. CPU generation
+and the current shader use different randomization and UUID conventions; integration
+tests validate each backend against its own reference until the shaders are updated.
 
 The current `FieldDesc` adapter still selects a rectangle without carving. When
 asset handles are added, resolve them in `as_loaded_view`, returning `None` until

@@ -1,6 +1,7 @@
 //! Code representations of Shaders and Shader Structs
 
 use crate::{
+    algorithms::generate::FieldBase,
     field::{FieldDesc, LoadedFieldDescView},
 };
 use bevy::{mesh::VertexFormat, prelude::*, render::render_resource::ShaderType};
@@ -71,13 +72,39 @@ impl GenerationUniform {
     pub fn new(desc: &FieldDesc) -> Self {
         // Adapter for the existing rectangular-field shader ABI. New CPU
         // shapes/carvers must not be routed here until shaders support them.
-        let _ = LoadedFieldDescView::new(desc).approx_instances()
+        let view = LoadedFieldDescView::new(desc);
+        let count = view
+            .approx_instances()
             .expect("validated during preparation");
+        let (columns, odd_columns, spacing, origin) = match FieldBase::from_field(&view) {
+            FieldBase::Empty => (0, 0, Vec2::ZERO, Vec2::ZERO),
+            FieldBase::Singleton => (1, 1, Vec2::ZERO, Vec2::ZERO),
+            FieldBase::Rect {
+                origin,
+                spacing,
+                dimensions,
+            } => (dimensions.x, dimensions.x, spacing, origin),
+            FieldBase::HexRect {
+                origin,
+                spacing,
+                dimensions,
+            } => {
+                // FieldBase stores a checkerboard with half-column spacing;
+                // the shader stores alternating full-spacing row lengths.
+                (
+                    dimensions.x.div_ceil(2),
+                    dimensions.x / 2,
+                    Vec2::splat(spacing.x * 2.0),
+                    origin,
+                )
+            }
+            _ => unreachable!("FieldDesc currently only produces rectangular field bases"),
+        };
         Self {
-            dimensions: UVec4::new(1, 1, 1, desc.seed),
-            spacing_jitter: Vec4::new(1.0, 1.0, desc.jitter, 0.),
+            dimensions: UVec4::new(columns, odd_columns, count, desc.seed),
+            spacing_jitter: Vec4::new(spacing.x, spacing.y, desc.jitter, 0.),
             scale_range: Vec4::new(desc.scale_range.x, desc.scale_range.y, 0., 0.),
-            origin: Vec4::new(0.0, 0.0, 0.0, 0.0)
+            origin: (desc.center + Vec3::new(origin.x, 0.0, origin.y)).extend(0.0),
         }
     }
 }

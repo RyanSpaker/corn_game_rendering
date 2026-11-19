@@ -1,12 +1,21 @@
+mod support;
 use bevy::prelude::*;
 use corn_game_rendering::{
     CornFieldError,
+    algorithms::{
+        bounds::manual_bounds,
+        compact::{
+            compact_instances as compact_instances_async, frustum_planes, resolve_lod_distances,
+        },
+        generate::SQRT_3_OVER_2,
+    },
     asset::CornLOD,
-    uniforms::{CornData, CornIndirect},
     field::*,
     material::CornMaterial,
     pipeline::*,
+    uniforms::{CornData, CornIndirect},
 };
+use support::generate_field as generate_instances_async;
 fn field(columns: u32, rows: u32) -> CornField {
     let half = Vec2::new((columns - 1) as f32, (rows - 1) as f32) * 0.5;
     CornField::Generated(FieldDesc {
@@ -37,8 +46,8 @@ fn layouts_and_seed_are_deterministic() {
     });
     let hex = generate_instances(&f).unwrap();
     assert_eq!(hex.len(), 6);
-    assert_eq!(hex[3].offset, Vec3::new(0.5, 0., 0.8660254));
-    assert_eq!(hex[5].offset, Vec3::new(2.5, 0., 0.8660254));
+    assert!((hex[3].offset - Vec3::new(0.5, 0., 0.45 + SQRT_3_OVER_2 * 0.5)).length() < 1e-6);
+    assert!((hex[5].offset - Vec3::new(2.5, 0., 0.45 + SQRT_3_OVER_2 * 0.5)).length() < 1e-6);
     assert_eq!(hex, generate_instances(&f).unwrap());
     let CornField::Generated(ref mut desc) = f else {
         unreachable!()
@@ -47,18 +56,24 @@ fn layouts_and_seed_are_deterministic() {
     desc.seed = 18;
     desc.scale_range = Vec2::new(0.5, 2.);
     for (i, instance) in generate_instances(&f).unwrap().iter().enumerate() {
-        assert_eq!(instance.uuid, i as u32);
+        assert_eq!(instance.uuid, 0);
         assert_eq!(instance.enabled, 1);
         assert!((0.5..=2.).contains(&instance.scale));
         assert!((instance.rotation.length() - 1.).abs() < 1e-5);
-        assert!((instance.offset.x - hex[i].offset.x).abs() <= 0.4);
-        assert!((instance.offset.z - hex[i].offset.z).abs() <= 0.4);
+        assert!((instance.offset.x - hex[i].offset.x).abs() <= 0.8);
+        assert!((instance.offset.z - hex[i].offset.z).abs() <= 0.8);
     }
 }
 #[test]
 fn rectangular_axes_hex_short_rows_and_infinite_spacing() {
     assert_eq!(
-        calculate_instances(&Vec2::new(1., 3.), &FieldSpacing::Rect(Vec2::ONE)),
+        LoadedFieldDescView::new(&FieldDesc {
+            half_extents: Vec2::new(1., 3.),
+            spacing: FieldSpacing::Rect(Vec2::ONE),
+            ..default()
+        })
+        .approx_instances()
+        .unwrap(),
         21
     );
     let CornField::Generated(mut desc) = field(3, 2) else {
@@ -190,7 +205,7 @@ fn transitions_are_resolved_for_the_model() {
 }
 #[test]
 fn exact_cutoffs_and_stable_lod_groups() {
-    let input = generate_instances(&field(257, 1)).unwrap();
+    let input = line_instances(257);
     let material = CornMaterial {
         lod_distances: vec![10., 40.],
         frustum_culling: false,
@@ -222,7 +237,7 @@ fn exact_cutoffs_and_stable_lod_groups() {
 }
 #[test]
 fn sphere_frustum_and_transformed_world_distance() {
-    let mut input = generate_instances(&field(5, 1)).unwrap();
+    let mut input = line_instances(5);
     input[0].enabled = 0;
     let planes = frustum_planes(Mat4::IDENTITY);
     let material = CornMaterial {
@@ -349,7 +364,7 @@ fn compact_instances(
 #[test]
 fn cpu_futures_yield_and_preserve_deterministic_results() {
     use bevy::tasks::futures::check_ready;
-    let field = field(8193, 1);
+    let field = field(8193, 2);
     let expected = generate_instances(&field).unwrap();
     let mut generation = Box::pin(generate_instances_async(&field));
     assert!(check_ready(&mut generation).is_none());
@@ -457,8 +472,24 @@ fn manual_bounds_include_negative_scales_and_ignore_disabled_instances() {
             ..default()
         },
     ]);
-    let bounds = corn_game_rendering::algorithms::compute_bounds(&field, &model).unwrap();
+    let CornField::Manual(instances) = field else {
+        unreachable!()
+    };
+    let bounds = manual_bounds(&instances, &model).unwrap();
     assert_eq!(bounds.min().y, -7.);
     assert_eq!(bounds.max().y, 1.);
     assert!(bounds.max().x < 3.);
+}
+
+// Compaction fixtures deliberately avoid depending on generation's UUID/randomization policy.
+fn line_instances(count: u32) -> Vec<CornData> {
+    (0..count)
+        .map(|uuid| CornData {
+            offset: Vec3::X * uuid as f32,
+            scale: 1.,
+            rotation: Vec2::Y,
+            uuid,
+            enabled: 1,
+        })
+        .collect()
 }

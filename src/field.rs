@@ -37,7 +37,7 @@ impl CornField {
                 Ok(count)
             }
             Self::Generated(desc) => {
-                Ok(FieldBase::from_field(&LoadedFieldDescView::new(desc)).instance_count() as usize)
+                LoadedFieldDescView::new(desc).approx_instances().map(|count| count as usize)
             }
         }
     }
@@ -181,6 +181,7 @@ impl<'a> LoadedFieldDescView<'a> {
         self.carve_mesh
     }
     pub fn approx_instances(&self) -> Result<u32, CornFieldError>{
+        if !self.field.is_valid() {return Err(CornFieldError::InvalidFieldDesc);}
         let count = FieldBase::from_field(self).instance_count();
         if count > MAX_CORN_INSTANCES as u64 {Err(CornFieldError::CountOverflow)}
         else {Ok(count as u32)}

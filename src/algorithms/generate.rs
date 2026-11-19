@@ -47,6 +47,10 @@ pub enum FieldBase{
         instances: u32
     }
 }
+// Saturate oversized axes so validation can reject their count without overflow.
+fn axis_count(half_extent: f32, spacing: f32) -> u32 {
+    ((f64::from(half_extent) * 2.0 / f64::from(spacing)).floor() + 1.0) as u32
+}
 impl FieldBase{
     /// Gets the field base for a rectangular, hexagonally spaced field. May not return Self::HexRect, in edge cases.
     pub fn new_hexrect(half_extents: &Vec2, radius: f32) -> Self{
@@ -60,8 +64,8 @@ impl FieldBase{
         let x_step = radius/2.0;
         let y_step = x_step*3_f32.sqrt();
         // number of rows and columns that fit.
-        let x_dim = (half_extents.x*2.0 / x_step) as u32 + 1;
-        let y_dim = (half_extents.y*2.0 / y_step) as u32 + 1;
+        let x_dim = axis_count(half_extents.x, x_step);
+        let y_dim = axis_count(half_extents.y, y_step);
         let dimensions = UVec2::new(x_dim, y_dim);
         let x_length = (x_dim-1) as f32 * x_step;
         let y_length = (y_dim-1) as f32 * y_step;
@@ -76,13 +80,17 @@ impl FieldBase{
         if spacing == Vec2::INFINITY {
             return Self::Singleton;
         }
-        let x_dim = if spacing.x.is_finite() {(half_extents.x*2.0 / spacing.x) as u32 + 1} else {1};
-        let y_dim = if spacing.y.is_finite() {(half_extents.y*2.0 / spacing.y) as u32 + 1} else {1};
+        let x_dim = axis_count(half_extents.x, spacing.x);
+        let y_dim = axis_count(half_extents.y, spacing.y);
         let dimensions = UVec2::new(x_dim, y_dim);
         let x_length = if x_dim == 1 {0.0} else {(x_dim-1) as f32 * spacing.x};
         let y_length = if y_dim == 1 {0.0} else {(y_dim-1) as f32 * spacing.y};
         let origin = -Vec2::new(x_length, y_length)*0.5;
-        Self::HexRect { origin, spacing, dimensions }
+        let spacing = Vec2::new(
+            if spacing.x.is_finite() {spacing.x} else {0.0},
+            if spacing.y.is_finite() {spacing.y} else {0.0},
+        );
+        Self::Rect { origin, spacing, dimensions }
     }
     /// Gets a base from the field descriptor. 
     pub fn from_field(desc: &LoadedFieldDescView) -> Self{
@@ -97,7 +105,7 @@ impl FieldBase{
             Self::RandomCircle { instances, .. } | Self::RandomSquare { instances, .. } => *instances as u64,
             Self::Hexagon { rings, .. } => {if *rings==0 {0u64} else {
                 let rings = *rings as u64;
-                rings*(rings-1)*3+1
+                rings*(rings-1)*3 + 1
             }},
             Self::Rect { dimensions, .. } => dimensions.as_u64vec2().element_product(),
             Self::HexRect { dimensions, .. } => {
@@ -113,13 +121,13 @@ impl FieldBase{
         match self{
             Self::Empty | Self::Singleton => Vec2::ZERO,
             Self::Hexagon { spacing, rings } => {
-                let x = *spacing*(*rings as f32);
-                let y = *spacing*SQRT_3_OVER_2*(*rings as f32);
+                let x = *spacing*(rings.saturating_sub(1) as f32);
+                let y = x*SQRT_3_OVER_2;
                 Vec2::new(x, y)
             },
             Self::Rect { spacing, dimensions, .. } | 
             Self::HexRect { spacing, dimensions, .. } => {
-                dimensions.as_vec2()*(*spacing)*0.5
+                dimensions.saturating_sub(UVec2::ONE).as_vec2()*(*spacing)*0.5
             },
             Self::RandomCircle { radius, .. } => {
                 Vec2::splat(*radius)
@@ -149,38 +157,37 @@ impl Iterator for FieldBaseIter{
         match base {
             FieldBase::Empty => None,
             FieldBase::Singleton => {
-                if indices.x == 0 {Some(Vec2::ZERO)}
-                else {indices.x = 1; None}
+                if indices.x == 0 {indices.x = 1; Some(Vec2::ZERO)}
+                else {None}
             }
             FieldBase::Hexagon { spacing, rings } => {
                 let ring = indices.x; 
                 let side = indices.y; 
                 let element = indices.z;
                 if ring >= *rings {return None;}
+                if ring == 0 {indices.x = 1; return Some(Vec2::ZERO);}
                 // Update index
                 indices.z += 1;
                 if indices.z >= ring {indices.z = 0; indices.y += 1;}
                 if indices.y >= 6 {indices.y = 0; indices.x += 1;}
                 // Calculate instance
-                if ring == 0 {return Some(Vec2::ZERO);}
                 
                 let start = ring as f32*(*spacing)*HEX_DIRECTIONS[side as usize];
                 let offset = element as f32*(*spacing)*HEX_DIRECTIONS[((side+2)%6) as usize];
                 Some(start+offset)
             }
             FieldBase::HexRect { origin, spacing, dimensions } => {
-                if indices.w >= 1 {return None;}
+                while indices.y < dimensions.y && indices.x >= dimensions.x {
+                    indices.y += 1;
+                    indices.x = indices.y % 2;
+                }
+                if indices.y >= dimensions.y {return None;}
                 let index = indices.xy();
                 indices.x += 2;
-                if indices.x >= dimensions.x {
-                    indices.y += 1;
-                    indices.x = if indices.z == 0 {indices.z = 1; 1} else {indices.z = 0; 0};
-                    if indices.y >= dimensions.y {indices.w = 1;}
-                }
                 Some(*origin + (*spacing)*index.as_vec2())
             }
             FieldBase::Rect { origin, spacing, dimensions } => {
-                if indices.z >= 1 {return None;}
+                if indices.z >= 1 || dimensions.x == 0 || dimensions.y == 0 {return None;}
                 let index = indices.xy();
                 indices.x += 1;
                 if indices.x >= dimensions.x {
@@ -277,24 +284,29 @@ impl PathCarver<'_>{
 pub async fn generate_instances(
     field: &LoadedFieldDescView<'_>
 ) -> Result<Vec<CornData>, CornFieldError>{
+    let count = field.approx_instances()?;
     let base = FieldBase::from_field(&field);
     let shape = FieldShape::from_field(&field);
     let carver = PathCarver::from_field(&field);
     let seed = field.field().seed;
     let spacing = field.field().spacing.to_vec2();
+    let spacing = Vec2::new(
+        if spacing.x.is_finite() {spacing.x} else {0.0},
+        if spacing.y.is_finite() {spacing.y} else {0.0},
+    );
     let scale_range = field.field().scale_range;
     let scale_range = Vec2::new(scale_range.y - scale_range.x, scale_range.x);
     let origin = field.field().center;
-    let mut instances = Vec::with_capacity(base.instance_count() as usize);
+    let mut instances = Vec::with_capacity(count as usize);
     for (instance, pos) in base.into_iter().enumerate() {
-        if instance.is_multiple_of(ASYNC_CPU_CHUNK) {yield_now();}
+        if instance.is_multiple_of(ASYNC_CPU_CHUNK) {yield_now().await;}
         // Shape carve
         if !shape.contains(&pos) {continue;}
         // Jitter and true position
         let mut rand = hash(instance as u32 ^ seed);
         let x_jitter = random(rand); rand = hash(rand);
         let y_jitter = random(rand); rand = hash(rand);
-        let jitter = Vec2::new(x_jitter, y_jitter)*spacing;
+        let jitter = Vec2::new(x_jitter, y_jitter)*spacing*field.field().jitter;
         let position = pos+jitter;
         if carver.should_carve(&position) {continue;}
         let position = origin + Vec3::new(position.x, 0.0, position.y);
