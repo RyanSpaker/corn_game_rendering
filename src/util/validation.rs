@@ -96,6 +96,12 @@ impl SystemFeatures {
     ) -> bool {
         requirements.all(|req| req.is_supported(self))
     }
+    pub fn can_generate(&self) -> bool{
+        self.is_supported(GPU_GENERATION_REQS.iter())
+    }
+    pub fn can_compact(&self) -> bool{
+        self.is_supported(GPU_COMPACTION_REQS.iter())
+    }
 }
 impl FromWorld for SystemFeatures {
     fn from_world(world: &mut World) -> Self {

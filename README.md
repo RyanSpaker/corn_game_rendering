@@ -136,6 +136,63 @@ compaction; GPU compaction uses multi-draw or individual indirect commands.
 `CornDrawMode::Gpu { multi_draw }` selects GPU compaction and indirect drawing.
 `Auto` resolves a supported path. Unsupported GPU capabilities fall back to CPU.
 
+### CPU field algorithms
+
+`CornField` and `FieldDesc` retain their current schema. Algorithms consume a
+`LoadedFieldDescView`, borrowing resolved assets, or an immutable `LoadedFieldDesc`
+snapshot for background work. Extraction calls `FieldDesc::clone_loaded` while
+main-world assets are accessible and retains the snapshot until the field changes.
+Cloning that snapshot shares an `Arc`; camera movement and procedural generation
+do not copy its assets. Bounds queries use a borrowed view without copying assets.
+Generation output is also shared between CPU compaction and deferred GPU uploads.
+
+The algorithm modules separate these responsibilities:
+
+- `shape`: rectangles, circles, complete hexagonal rings, and `Auto` rectangles
+  inferred from transformed image/mesh bounds. Hexagonal shapes require hex spacing.
+- `generate`: separate rectangular-row, staggered-hex-row, and axial-ring walkers.
+  `generate_with` accepts a resolved shape and a carve predicate. Returning `true`
+  removes the candidate. Shape clipping precedes jitter; carving samples the jittered
+  X/Z position relative to `FieldDesc.center`. Surviving candidates keep their UUID
+  and random attributes, even when earlier candidates are removed.
+- `carve`: image sampling with scale/offset or stretching over shape bounds, plus
+  mesh triangles projected onto X/Z. Image scale is field units per pixel; mesh
+  scale multiplies mesh coordinates. Images use nearest-neighbor sampling; the
+  default mask removes linear red × alpha >= 0.5, with custom channels/thresholds
+  available through `sample`. Mesh masks cover the union of projected triangles.
+  Prepare mesh masks once on asset changes and share them with recurring jobs.
+- `bounds`: conservative bounds including jitter, model radius and scale, ignoring
+  carving. Count queries are O(1), exact for rectangular fields/rings and conservative
+  envelope estimates for circles. Use generation's returned length as the final count.
+- `compact`: configurable stable scatter via `compact_by`, with visibility and LOD
+  selection in `compact_with`. Rendering caches `CompactionSettings` on changes;
+  each job copies only its small camera/transform snapshot and shares the settings.
+
+For example, algorithms can already generate a circular field with an image mask:
+
+```rust,no_run
+use bevy::prelude::*;
+use corn_game_rendering::{field::*, algorithms::{generate::generate_with,
+    shape::FieldShape, carve::ImageCarver}};
+
+async fn circular_field(desc: &FieldDesc, image: &Image) {
+    let view = LoadedFieldDescView::new(desc);
+    let shape = FieldShape::Circle { radius: 10. }.resolve(desc.spacing, None).unwrap();
+    let mask = ImageCarver::stretched(image, shape.bounds()).unwrap();
+    let instances = generate_with(&view, shape, |point| mask.carves(point)).await.unwrap();
+}
+```
+
+The current `FieldDesc` adapter still selects a rectangle without carving. When
+asset handles are added, resolve them in `as_loaded_view`, returning `None` until
+all CPU asset data is available. Add dependency modification/removal events to
+extraction and bounds invalidation, rebuild the owned snapshot and prepared masks
+on those events, and select shape/carver parameters in the adapter. Pending fields
+are retried and obsolete render tasks are discarded. The current GPU uniform adapter
+only represents the existing rectangular field shapes; new shapes/carvers must use
+CPU generation until corresponding shaders are implemented. No shader changes are
+part of this algorithm refactor.
+
 ## Validation
 
 ```sh

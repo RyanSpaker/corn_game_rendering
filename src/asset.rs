@@ -26,7 +26,9 @@ use bevy::{
 use std::sync::{Arc, OnceLock};
 use thiserror::Error;
 
-use crate::algorithms::compute_bounds;
+use crate::algorithms::{
+    bounds::{generated_bounds, manual_bounds},
+};
 use crate::util::asset_query::AssetOf;
 use crate::field::CornField;
 use crate::util::resource_allocator::{CornBufferDesc, CornResourceAllocator, CornResourceId};
@@ -45,6 +47,10 @@ impl CornAssetPlugin {
 }
 impl Plugin for CornAssetPlugin {
     fn build(&self, app: &mut App) {
+        // CornAssetPlugin is also usable without the renderer/ImagePlugin.
+        if !app.world().contains_resource::<Assets<Image>>() {
+            app.init_asset::<Image>();
+        }
         app
             .register_type::<CornModel>()
             .register_type::<CornAsset>()
@@ -330,6 +336,8 @@ impl RenderAsset for PreparedCornAsset {
 /// Updates a Corn Fields Aabb by using the corn models aabb and the fields extents
 fn update_field_bounds(
     mut commands: Commands,
+    images: Res<Assets<Image>>,
+    meshes: Res<Assets<Mesh>>,
     fields: Query<(
         Entity, &CornField, AssetOf<CornModel>
     ), Or<(
@@ -341,7 +349,16 @@ fn update_field_bounds(
     let mut values = Vec::with_capacity(fields.count());
     for (entity, field, model) in fields.into_iter() {
         // compute bounds
-        let Some(bounds) = compute_bounds(field, model) else {continue;};
+        let bounds = match field {
+            CornField::Manual(instances) => manual_bounds(instances, model),
+            CornField::Generated(desc) => desc.as_loaded_view(&images, &meshes).and_then(|view| {
+                generated_bounds(&view, model)
+            }),
+        };
+        let Some(bounds) = bounds else {
+            commands.entity(entity).remove::<Aabb>();
+            continue;
+        };
         values.push((entity, bounds));
     }
     commands.insert_batch(values);

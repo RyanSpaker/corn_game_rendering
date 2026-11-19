@@ -1,14 +1,12 @@
-use std::sync::{LazyLock, OnceLock};
-
 use crate::{
     uniforms::{CornData, CornIndirect, CornMaterialUniform, CullUniform, DrawFieldUniform, GenerationUniform, ScanUniform}, 
-    util::validation::{GPU_COMPACTION_REQS, GPU_GENERATION_REQS, SystemFeatures}
+    util::validation::SystemFeatures
 };
 use bevy::{
     asset::{embedded_asset, load_embedded_asset}, 
     mesh::{MeshVertexBufferLayoutRef, MissingVertexAttributeError, VertexBufferLayout}, 
     pbr::{MeshPipeline, MeshPipelineKey, MeshPipelineSystems}, 
-    platform::collections::{HashMap, hash_map::Entry}, 
+    platform::collections::HashMap, 
     prelude::*, 
     render::{RenderApp, RenderStartup, init_gpu_resource, render_resource::*, renderer::RenderDevice}, 
     shader::{ShaderDefVal, load_shader_library},
@@ -170,13 +168,13 @@ impl FromWorld for CornPipelineCache {
             mesh_pipeline: world.resource::<MeshPipeline>().clone()
         };
 
-        if features.is_supported(GPU_GENERATION_REQS.iter()) {
+        if features.can_generate(){
             corn_cache.layouts.insert(
                 CornLayout::Generate, 
                 cache.get_bind_group_layout(&get_generate_layout())
             );
         }
-        if features.is_supported(GPU_COMPACTION_REQS.iter()){
+        if features.can_compact(){
             corn_cache.layouts.insert(
                 CornLayout::Scan, 
                 cache.get_bind_group_layout(&get_scan_layout())

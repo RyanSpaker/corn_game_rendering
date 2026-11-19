@@ -285,6 +285,20 @@ impl<T: Pod+Clone+Send+Sync> BufferData for Vec<T>{
         Box::new(self.clone())
     }
 }
+/// Share CPU generation results with deferred uploads without copying instances.
+/// The wrapper keeps BufferData's byte length distinct from Vec's element count.
+pub struct SharedBufferData<T>(pub std::sync::Arc<Vec<T>>);
+impl<T: Pod+Send+Sync+'static> BufferData for SharedBufferData<T> {
+    fn as_bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(self.0.as_slice())
+    }
+    fn len(&self) -> usize {
+        self.0.as_slice().len() * size_of::<T>()
+    }
+    fn clone_box(&self) -> Box<dyn BufferData> {
+        Box::new(Self(std::sync::Arc::clone(&self.0)))
+    }
+}
 impl<T: Pod+Clone+Send+Sync> BufferData for [T; 1]{
     fn as_bytes(&self) -> &[u8] {
         bytemuck::cast_slice(self)

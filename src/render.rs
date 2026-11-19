@@ -1,9 +1,14 @@
 //! Corn's retained opaque phase, preparation stages, and Core3d compute prepass.
 use crate::{
-    algorithms::{compact_instances, frustum_planes, generate_instances, transform_stretch}, asset::{CornAsset, CornLOD, CornModel, PreparedCornAsset}, diagnostics::CornRenderSettings, field::{CornField, FieldSpacing}, material::{CornMaterial, CornMaterialHandle, PreparedCornMaterial}, pipeline::{CornDrawMode, CornGenerator, CornPipeline, CornPipelineConfig, GenerationBackend}, shaders::{ComputeKey, CornLayout, CornPipelineCache, DrawKey}, uniforms::{CornData, CornIndirect, CullUniform, DrawFieldUniform, GenerationUniform, ScanUniform}, util::{resource_allocator::{
-        BufferData, CornBindGroupDesc, CornBindGroupResource, CornBufferDesc,
-        CornResourceAllocator, CornResourceId,
-    }, validation::{Requirement, SystemFeatures}}
+    algorithms::{
+        MAX_CORN_INSTANCES, compact::{CompactionSettings, CompactionView, compact_with, frustum_planes, transform_stretch}, generate::{FieldBase, generate_instances},
+    }, asset::{CornAsset, CornModel, PreparedCornAsset}, diagnostics::CornRenderSettings, field::{CornField, FieldSpacing, LoadedFieldDesc}, material::{CornMaterial, CornMaterialHandle, PreparedCornMaterial}, pipeline::{CornDrawMode, CornGenerator, CornPipeline, CornPipelineConfig, GenerationBackend}, shaders::{ComputeKey, CornLayout, CornPipelineCache, DrawKey}, uniforms::{CornData, CornIndirect, CullUniform, DrawFieldUniform, GenerationUniform, ScanUniform}, util::{
+        resource_allocator::{
+            BufferData, CornBindGroupDesc, CornBindGroupResource, CornBufferDesc,
+            CornResourceAllocator, CornResourceId, SharedBufferData,
+        },
+        validation::{Requirement, SystemFeatures},
+    },
 };
 use bevy::{
     core_pipeline::{
@@ -42,6 +47,8 @@ pub struct ExtractedCornField {
     pub material: AssetId<CornMaterial>,
     pub pipeline: AssetId<CornPipelineConfig>,
     pub field: CornField,
+    /// Shared immutable snapshot, refreshed only when generation inputs change.
+    pub loaded: Option<LoadedFieldDesc>,
     pub world_from_field: Mat4,
     pub radius: f32,
     pub mesh_index: GpuArrayBufferIndex<MeshUniform>,
@@ -70,6 +77,8 @@ fn extract_fields(
     changes: Extract<Res<crate::extract::CornFieldChanges>>,
     models: Extract<Res<Assets<CornAsset>>>,
     materials: Extract<Res<Assets<CornMaterial>>>,
+    images: Extract<Res<Assets<Image>>>,
+    meshes: Extract<Res<Assets<Mesh>>>,
     mut uniforms: ResMut<CornMeshUniforms>,
     mut previous: Query<(Entity, &mut ExtractedCornField)>,
 ) {
@@ -97,30 +106,41 @@ fn extract_fields(
         let radius = models
             .get(model.0.id())
             .map_or(0., CornAsset::sphere_radius);
-        let material_cpu = materials.get(material.0.id()).cloned().unwrap_or_default();
         if let Ok((_, mut extracted)) = previous.get_mut(entity) {
+            let retry_load = matches!(*field, CornField::Generated(_)) && extracted.loaded.is_none();
+            let generation_changed = field.is_changed() || changes.generation_changed.contains(&main);
+            extracted.needs_preparation = changes.changed.contains(&main);
             if field.is_changed() {
                 extracted.field = (*field).clone();
                 extracted.field_revision += 1;
             }
-            extracted.needs_preparation = changes.changed.contains(&main);
+            if generation_changed || retry_load {
+                extracted.loaded = crate::extract::load_field(&field, &images, &meshes);
+                extracted.needs_preparation = true;
+                if !field.is_changed() && (generation_changed || extracted.loaded.is_some()) {
+                    extracted.field_revision += 1;
+                }
+            }
+            if extracted.needs_preparation {
+                extracted.material_cpu = materials.get(material.0.id()).cloned().unwrap_or_default();
+            }
             extracted.model = model.0.id();
             extracted.material = material.0.id();
             extracted.pipeline = pipeline.0.id();
             extracted.world_from_field = world;
             extracted.radius = radius;
             extracted.mesh_index = mesh_index;
-            extracted.material_cpu = material_cpu;
         } else {
             commands.entity(entity).insert(ExtractedCornField {
                 field: (*field).clone(),
+                loaded: crate::extract::load_field(&field, &images, &meshes),
                 model: model.0.id(),
                 material: material.0.id(),
                 pipeline: pipeline.0.id(),
                 world_from_field: world,
                 radius,
                 mesh_index,
-                material_cpu,
+                material_cpu: materials.get(material.0.id()).cloned().unwrap_or_default(),
                 field_revision: 0,
                 needs_preparation: true,
             });
@@ -390,6 +410,8 @@ fn resolve(config: &CornPipelineConfig, features: &SystemFeatures) -> ResolvedCo
 #[component(on_discard = release_stored_field)]
 pub struct StoredCornField {
     pub source: CornResourceId,
+    /// Candidate capacity while CPU generation is pending; actual generated
+    /// length once it completes. Carving/shape clipping may reduce this count.
     pub count: u32,
     pub resolved: ResolvedCornConfig,
     pub generated: bool,
@@ -404,6 +426,25 @@ pub struct StoredCornField {
     owned_bindgroups: Vec<CornResourceId>,
     revision: u64,
 }
+
+fn store_cpu_generation(
+    stored: &mut StoredCornField,
+    data: Vec<CornData>,
+    allocator: &mut CornResourceAllocator,
+    next_revision: &mut u64,
+) {
+    let data = Arc::new(data);
+    if !stored.resolved.gpu_generation && stored.count != data.len() as u32 {
+        stored.count = data.len() as u32;
+        // View allocations and pending compaction must use the completed size.
+        *next_revision += 1;
+        stored.revision = *next_revision;
+    }
+    allocator.update_buffer_data(&stored.source, Box::new(SharedBufferData(Arc::clone(&data))));
+    stored.source_cpu = Some(data);
+    stored.generated = true;
+}
+
 fn release_stored_field(
     mut world: bevy::ecs::world::DeferredWorld,
     context: bevy::ecs::lifecycle::HookContext,
@@ -436,7 +477,7 @@ pub struct ViewCornField {
     material_cutoffs: CornResourceId,
     mesh_offsets: (u32, u32),
     lod_count: u32,
-    lods: Vec<CornLOD>,
+    compaction: Arc<CompactionSettings>,
     mesh: AssetId<Mesh>,
     task: Option<Task<(Vec<CornData>, Vec<CornIndirect>)>>,
 }
@@ -494,7 +535,7 @@ fn release_view(view: &ViewCornField, allocator: &mut CornResourceAllocator) {
 }
 
 fn validate_field(
-    field: &CornField,
+    field: &ExtractedCornField,
     config: &CornPipelineConfig,
     material: &CornMaterial,
     model: &PreparedCornAsset,
@@ -524,7 +565,14 @@ fn validate_field(
     {
         return Err(CornFieldError::InvalidModel);
     }
-    let count = field.instance_count()? as u32;
+    let count = match &field.field {
+        CornField::Manual(_) => field.field.instance_count()? as u32,
+        CornField::Generated(_) => {
+            let count = FieldBase::from_field(&field.loaded.as_ref().expect("resolved before preparation").as_view()).instance_count();
+            if count > MAX_CORN_INSTANCES as u64 {return Err(CornFieldError::CountOverflow);}
+            count as u32
+        },
+    };
     let bytes = u64::from(count.max(1)) * CornData::BYTES;
     let storage_limit = u64::from(limits.max_storage_buffer_binding_size);
     let chunks = u64::from(count.div_ceil(256).max(1));
@@ -567,6 +615,13 @@ fn prepare_fields(
             .remove::<(StoredCornField, InvalidCornField)>();
     }
     for (entity, main, field, stored, invalid) in fields {
+        // Missing dependencies stay pending and are retried during extraction.
+        // Removing stored work also cancels tasks from the previous snapshot.
+        if matches!(field.field, CornField::Generated(_)) && field.loaded.is_none() {
+            commands.entity(entity).remove::<(StoredCornField, InvalidCornField)>();
+            dirty.changed_renderables.insert(*main);
+            continue;
+        }
         if invalid && !field.needs_preparation {
             continue;
         }
@@ -590,9 +645,9 @@ fn prepare_fields(
         };
         let resolved = resolve(config, &features);
         let changed = field.needs_preparation || stored.is_none();
-        let count = if changed {
+        let mut count = if changed {
             let result = validate_field(
-                &field.field,
+                field,
                 config,
                 &material.source,
                 model,
@@ -636,9 +691,9 @@ fn prepare_fields(
                     if let Some(result) = check_ready(task) {
                         stored.task = None;
                         if let Ok(data) = result {
-                            allocator.update_buffer_data(&stored.source, Box::new(data.clone()));
-                            stored.source_cpu = Some(Arc::new(data));
-                            stored.generated = true;
+                            store_cpu_generation(
+                                &mut stored, data, &mut allocator, &mut next_revision,
+                            );
                         }
                     }
                 }
@@ -648,16 +703,16 @@ fn prepare_fields(
                     if resolved.gpu_generation {
                         stored.generated = false;
                     } else if stored.task.is_none() {
-                        let source_field = field.field.clone();
+                        let source_field = field.loaded.as_ref().unwrap().clone();
                         if resolved.async_generation {
                             stored.task = Some(
                                 AsyncComputeTaskPool::get()
-                                    .spawn(async move { generate_instances(&source_field).await }),
+                                    .spawn(async move { generate_instances(&source_field.as_view()).await }),
                             );
-                        } else if let Ok(data) = block_on(generate_instances(&source_field)) {
-                            allocator.update_buffer_data(&stored.source, Box::new(data.clone()));
-                            stored.source_cpu = Some(Arc::new(data));
-                            stored.generated = true;
+                        } else if let Ok(data) = block_on(generate_instances(&source_field.as_view())) {
+                            store_cpu_generation(
+                                &mut stored, data, &mut allocator, &mut next_revision,
+                            );
                         }
                     }
                 }
@@ -686,12 +741,13 @@ fn prepare_fields(
         let mut task = None;
         let mut generated = false;
         let source = if let CornField::Manual(data) = &field.field {
-            source_cpu = Some(Arc::new(data.clone()));
+            let data = Arc::new(data.clone());
+            source_cpu = Some(Arc::clone(&data));
             generated = true;
             let source = data_buffer(
                 &mut allocator,
                 "corn manual instances",
-                Box::new(data.clone()),
+                Box::new(SharedBufferData(data)),
                 BufferUsages::VERTEX
                     | BufferUsages::STORAGE
                     | BufferUsages::COPY_DST
@@ -708,15 +764,19 @@ fn prepare_fields(
             );
             owned_buffers.push(source);
             if !resolved.gpu_generation || !resolved.gpu_compaction {
-                let source_field = field.field.clone();
+                let source_field = field.loaded.as_ref().unwrap().clone();
                 if resolved.async_generation {
                     task = Some(
                         AsyncComputeTaskPool::get()
-                            .spawn(async move { generate_instances(&source_field).await }),
+                            .spawn(async move { generate_instances(&source_field.as_view()).await }),
                     );
-                } else if let Ok(data) = block_on(generate_instances(&source_field)) {
-                    allocator.update_buffer_data(&source, Box::new(data.clone()));
-                    source_cpu = Some(Arc::new(data));
+                } else if let Ok(data) = block_on(generate_instances(&source_field.as_view())) {
+                    if !resolved.gpu_generation {
+                        count = data.len() as u32;
+                    }
+                    let data = Arc::new(data);
+                    allocator.update_buffer_data(&source, Box::new(SharedBufferData(Arc::clone(&data))));
+                    source_cpu = Some(data);
                     generated = !resolved.gpu_generation;
                 }
             }
@@ -866,7 +926,7 @@ fn make_view_field(
         material_cutoffs: material.cutoff_buffer,
         mesh_offsets: (0, 0),
         lod_count,
-        lods: model.lod_info.clone(),
+        compaction: Arc::new(CompactionSettings::new(&material.source, &model.lod_info)),
         mesh: model.mesh,
         task: None,
     }
@@ -923,7 +983,7 @@ fn prepare_view_fields(
             alive.insert(key);
             let stale = view_fields.get(&key).is_some_and(|v| {
                 v.revision != stored.revision
-                    || v.lods != model.lod_info
+                    || v.compaction.lods() != model.lod_info
                     || v.mesh != model.mesh
                     || v.model_template != model.indirect_buffer
                     || v.material_cutoffs != material.cutoff_buffer
@@ -980,17 +1040,17 @@ fn prepare_view_fields(
                     let world = extracted.world_from_field;
                     let camera = view.world_from_view.translation();
                     let radius = extracted.radius;
-                    let material = material.source.clone();
-                    let lods = model.lod_info.clone();
+                    let settings = Arc::clone(&state.compaction);
                     let job = async move {
-                        compact_instances(
+                        compact_with(
                             &instances,
-                            world,
-                            camera,
-                            &frustum_planes(clip),
-                            radius,
-                            &material,
-                            &lods,
+                            CompactionView {
+                                world_from_field: world,
+                                camera,
+                                planes: frustum_planes(clip),
+                                radius,
+                            },
+                            &settings,
                         )
                         .await
                     };

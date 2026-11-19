@@ -263,6 +263,7 @@ fn verify(app: &App, entity: Entity) {
         .get(field.model)
         .unwrap();
     let source = bevy::tasks::block_on(generate_instances(&field.field)).unwrap();
+    assert_eq!(stored.count as usize, source.len(), "completed instance count");
     let bytes = read(app, allocator.get_buffer(&stored.source).unwrap());
     let actual: &[CornData] = bytemuck::cast_slice(&bytes);
     assert_eq!(actual.len(), source.len(), "entire source buffer generated");
@@ -1085,6 +1086,11 @@ fn changed_fields_validate_before_queue_and_recover() {
     wait_ready(&mut app, field, 2);
     let render = app.world().get::<RenderEntity>(field).unwrap().id();
     let valid = app.world().get::<CornField>(field).unwrap().clone();
+    let snapshot = app.sub_app(RenderApp).world().get::<ExtractedCornField>(render)
+        .unwrap().loaded.as_ref().unwrap().clone();
+    for _ in 0..3 { app.update(); }
+    assert!(std::ptr::eq(snapshot.field(), app.sub_app(RenderApp).world()
+        .get::<ExtractedCornField>(render).unwrap().loaded.as_ref().unwrap().field()));
     for invalid in [
         FieldDesc {
             spacing: FieldSpacing::Hex(0.),
@@ -1109,6 +1115,8 @@ fn changed_fields_validate_before_queue_and_recover() {
             CornField::Generated(invalid)
         );
         assert!(world.get::<InvalidCornField>(render).is_some());
+        assert!(!std::ptr::eq(snapshot.field(), world.get::<ExtractedCornField>(render)
+            .unwrap().loaded.as_ref().unwrap().field()));
         assert!(world.get::<StoredCornField>(render).is_none());
         assert!(world.resource::<CornViewFields>().is_empty());
         let phases = world.resource::<CornPrepassPhases>();

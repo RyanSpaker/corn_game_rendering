@@ -50,7 +50,7 @@ pub mod prelude {
         uniforms::CornData,
         diagnostics::CornRenderSettings,
         dev::diagnostics_overlay::CornDiagnosticsPlugin,
-        field::{CornField, FieldDesc, FieldSpacing},
+        field::{CornField, FieldDesc, FieldSpacing, LoadedFieldDesc, LoadedFieldDescView},
         material::{CornMaterial, CornMaterialHandle},
         pipeline::{
             CornDrawMode, CornGenerator, CornPipeline, CornPipelineConfig, GenerationBackend,
@@ -62,6 +62,8 @@ pub mod prelude {
 pub enum CornFieldError {
     #[error("field instance count overflows u32")]
     CountOverflow,
+    #[error("carving requires a readable image or a valid triangle mesh and finite positive scale")]
+    InvalidCarveAsset,
     #[error("Invalid Field Description")]
     InvalidFieldDesc,
     #[error("Corn Field LOD Cutoffs or max distance is invalid, must not be NAN and >= 0")]
