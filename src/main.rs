@@ -5,7 +5,7 @@ use bevy::{
     prelude::*,
 };
 use bevy_inspector_egui::{bevy_egui::EguiPlugin, quick::WorldInspectorPlugin};
-use corn_game_rendering::prelude::*;
+use corn_game_rendering::{field::FieldShape, prelude::*};
 
 fn main() -> AppExit {
     App::new()
@@ -61,7 +61,7 @@ fn setup(
     ));
     commands.spawn((
         CornField::Generated(FieldDesc {
-            half_extents: Vec2::ONE * 500.0,
+            shape: FieldShape::Rectangular(Vec2::ONE*500.0),
             spacing: FieldSpacing::Hex(1.0),
             ..default()
         }),

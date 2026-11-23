@@ -1,8 +1,5 @@
 //! Corn Rendering Pipeline
-use bevy::{
-    asset::AsAssetId, prelude::*, 
-    render::render_asset::{PrepareAssetError, RenderAsset, RenderAssetPlugin}
-};
+use bevy::prelude::*;
 
 /// Structural choices shared by any number of fields. Changes apply at runtime.
 #[derive(Component, Reflect, Debug, Clone, PartialEq, Eq, Hash, Default)]

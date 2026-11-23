@@ -69,10 +69,10 @@ pub struct GenerationUniform {
     pub origin: Vec4,
 }
 impl GenerationUniform {
-    pub fn new(desc: &FieldDesc) -> Self {
+    pub fn new(desc: &FieldDesc, images: &Assets<Image>) -> Option<Self> {
         // Adapter for the existing rectangular-field shader ABI. New CPU
         // shapes/carvers must not be routed here until shaders support them.
-        let view = LoadedFieldDescView::new(desc);
+        let view = LoadedFieldDescView::new(desc, images)?;
         let count = view
             .approx_instances()
             .expect("validated during preparation");
@@ -100,12 +100,12 @@ impl GenerationUniform {
             }
             _ => unreachable!("FieldDesc currently only produces rectangular field bases"),
         };
-        Self {
+        Some(Self {
             dimensions: UVec4::new(columns, odd_columns, count, desc.seed),
             spacing_jitter: Vec4::new(spacing.x, spacing.y, desc.jitter, 0.),
             scale_range: Vec4::new(desc.scale_range.x, desc.scale_range.y, 0., 0.),
             origin: (desc.center + Vec3::new(origin.x, 0.0, origin.y)).extend(0.0),
-        }
+        })
     }
 }
 

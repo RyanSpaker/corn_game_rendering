@@ -337,7 +337,6 @@ impl RenderAsset for PreparedCornAsset {
 fn update_field_bounds(
     mut commands: Commands,
     images: Res<Assets<Image>>,
-    meshes: Res<Assets<Mesh>>,
     fields: Query<(
         Entity, &CornField, AssetOf<CornModel>
     ), Or<(
@@ -351,7 +350,7 @@ fn update_field_bounds(
         // compute bounds
         let bounds = match field {
             CornField::Manual(instances) => manual_bounds(instances, model),
-            CornField::Generated(desc) => desc.as_loaded_view(&images, &meshes).and_then(|view| {
+            CornField::Generated(desc) => desc.as_loaded_view(&images).and_then(|view| {
                 generated_bounds(&view, model)
             }),
         };

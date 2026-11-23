@@ -16,6 +16,8 @@ mod dev;
 use bevy::{prelude::*, render::diagnostic::RenderDiagnosticsPlugin};
 use thiserror::Error;
 
+use crate::field::InvalidFieldDesc;
+
 /// Add after DefaultPlugins. The model loader is installed if not already present.
 #[derive(Default)]
 pub struct CornRenderingPlugin;
@@ -65,7 +67,7 @@ pub enum CornFieldError {
     #[error("carving requires a readable image or a valid triangle mesh and finite positive scale")]
     InvalidCarveAsset,
     #[error("Invalid Field Description")]
-    InvalidFieldDesc,
+    InvalidFieldDesc(#[from] InvalidFieldDesc),
     #[error("Corn Field LOD Cutoffs or max distance is invalid, must not be NAN and >= 0")]
     InvalidCutoffs,
     #[error("vertex-stage corn generation is not implemented")]
@@ -74,4 +76,6 @@ pub enum CornFieldError {
     BufferLimit,
     #[error("corn model must contain indexed geometry and valid LOD ranges")]
     InvalidModel,
+    #[error("FieldDesc could not be loaded without the images assets due to its path carver, and thus instances cannot be estimated.")]
+    FailedToLoadFieldDesc
 }

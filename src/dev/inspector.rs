@@ -87,23 +87,35 @@ impl InspectorPrimitive for CornField {
 impl InspectorPrimitive for FieldSpacing {
     fn ui(&mut self, ui: &mut egui::Ui, _: &dyn Any, id: Id, mut env: InspectorUi<'_, '_>) -> bool {
         ui.push_id(id, |ui| {
-            let mut hex = matches!(self, FieldSpacing::Hex(_));
-            let before = hex;
+            let mut choice = match self{
+                FieldSpacing::Hex(_) => 0,
+                FieldSpacing::Rect(_) => 1,
+                FieldSpacing::Random(_) => 2,
+            };
+            let before = choice;
             egui::ComboBox::from_id_salt("spacing_variant")
-                .selected_text(if hex {"Hex"} else {"Rect"})
+                .selected_text(match choice{
+                    0 => "Hex", 1 => "Rect", _ => "Random"
+                })
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut hex, false, "Rect");
-                    ui.selectable_value(&mut hex, true, "Hex");
+                    ui.selectable_value(&mut choice, 1, "Rect");
+                    ui.selectable_value(&mut choice, 0, "Hex");
+                    ui.selectable_value(&mut choice, 2, "Random");
                 });
-            let mut changed = hex != before;
+            let mut changed = choice != before;
             if changed {
-                *self = if hex {self.as_hex()} else {self.as_rect()};
+                *self = match choice{
+                    0 => self.as_hex(),
+                    1 => self.as_rect(),
+                    _ => Self::Random(0)
+                };
             }
             changed |= match self {
                 FieldSpacing::Hex(radius) => {
                     env.ui_for_reflect(radius, ui)
                 }
                 FieldSpacing::Rect(spacing) => env.ui_for_reflect(spacing, ui),
+                FieldSpacing::Random(instances) => env.ui_for_reflect(instances, ui),
             };
             changed
         })

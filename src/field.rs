@@ -8,6 +8,25 @@ use bevy::{
         sync_component::{SyncComponent, SyncComponentPlugin},
     },
 };
+use thiserror::Error;
+
+#[derive(Debug, Error, PartialEq)]
+pub enum InvalidFieldDesc{
+    #[error("Shape size not in range, must be finite")]
+    InvalidShape,
+    #[error("Center Offset value not in range, must be finite")]
+    InvalidCenterOffset,
+    #[error("Spacing not in range (0, inf)")]
+    InvalidSpacing,
+    #[error("Jitter not in range, must be finite")]
+    InvalidJitter,
+    #[error("Scale range invalid, must be finite with y >= x")]
+    InvalidScaleRange,
+    #[error("Selected Shape does not support selected Spacing")]
+    ShapeSpacingMismatch,
+    #[error("FromCarver shape requires a PathCarver")]
+    ShapeCarverMismatch
+}
 
 /// Corn Field Description Component
 /// - Describes how instances are positioned
@@ -37,15 +56,19 @@ impl CornField {
                 Ok(count)
             }
             Self::Generated(desc) => {
-                LoadedFieldDescView::new(desc).approx_instances().map(|count| count as usize)
+                let Some(loaded) = LoadedFieldDescView::try_new(desc) else {
+                    return Err(CornFieldError::FailedToLoadFieldDesc);
+                };
+                loaded.approx_instances().map(|count| count as usize)
             }
         }
     }
 }
-#[derive(Debug, Clone, Copy, PartialEq, Reflect)]
+
+#[derive(Debug, Clone, PartialEq, Reflect)]
 pub struct FieldDesc {
-    /// Distance from center to sides. Half of width and length; Must be finite, and non-negative.
-    pub half_extents: Vec2,
+    /// Shape of the corn field
+    pub shape: FieldShape,
     /// Offset from entity location to use as the center of the corn field
     pub center: Vec3,
     /// Distance between corn stalks, Must be >0.0, infinity means single corn stalk on a dimension.
@@ -56,40 +79,77 @@ pub struct FieldDesc {
     pub scale_range: Vec2,
     /// Seed used for instance generation
     pub seed: u32,
+    /// Resource used to carve out instances
+    pub path_carver: FieldCarver,
 }
 impl Default for FieldDesc {
     fn default() -> Self {
         Self {
-            half_extents: Vec2::ZERO,
+            shape: FieldShape::Empty,
             center: Vec3::ZERO,
             spacing: FieldSpacing::default(),
             jitter: 0.,
             scale_range: Vec2::ONE,
             seed: 0,
+            path_carver: FieldCarver::None
         }
     }
 }
 impl FieldDesc {
-    pub fn is_valid(&self) -> bool {
-        self.half_extents.is_finite()
-        && self.half_extents.cmpge(Vec2::ZERO).all()
-
-        && self.center.is_finite()
-
-        && self.spacing.is_valid()
-
-        && self.jitter.is_finite()
-
-        && self.scale_range.is_finite()
-        && self.scale_range.y >= self.scale_range.x            
+    pub fn is_valid(&self) -> Result<(), InvalidFieldDesc> {
+        if !self.shape.is_valid() {Err(InvalidFieldDesc::InvalidShape)}
+        else if matches!((&self.shape, &self.spacing), (FieldShape::Hexagon(_), FieldSpacing::Rect(_))) {
+            Err(InvalidFieldDesc::ShapeSpacingMismatch)
+        } else if !self.center.is_finite() {
+            Err(InvalidFieldDesc::InvalidCenterOffset)
+        } else if !self.spacing.is_valid() {
+            Err(InvalidFieldDesc::InvalidSpacing)
+        } else if !self.jitter.is_finite() {
+            Err(InvalidFieldDesc::InvalidJitter)
+        } else if !self.scale_range.is_finite() || self.scale_range.y < self.scale_range.x {
+            Err(InvalidFieldDesc::InvalidScaleRange)
+        } else if matches!((&self.shape, &self.path_carver), (FieldShape::FromCarver, FieldCarver::None)){
+            Err(InvalidFieldDesc::ShapeCarverMismatch)
+        } else if matches!((self.spacing, self.shape), (FieldSpacing::Random(_), FieldShape::Hexagon(_))) {
+            Err(InvalidFieldDesc::ShapeSpacingMismatch)
+        } else {
+            Ok(())
+        }
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Reflect)]
+pub enum FieldShape{
+    Empty,
+    Rectangular(Vec2),
+    Circular(f32),
+    Hexagon(f32),
+    FromCarver,
+}
+impl FieldShape{
+    pub fn is_valid(&self) -> bool {
+        match self{
+            Self::Empty | Self::FromCarver => true,
+            Self::Circular(r) | Self::Hexagon(r) => r.is_finite() && *r>= 0.0,
+            Self::Rectangular(half) => half.is_finite() && half.cmpge(Vec2::ZERO).all()
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Reflect)]
+pub enum FieldCarver{
+    #[default] None,
+    Image{image: Handle<Image>},
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Reflect)]
 pub enum FieldSpacing {
     /// Distance between adjacent corn stalks in hexagonal layout
     Hex(f32),
     /// X and Z distance between adjacent corn stalks in rectangular layout
     Rect(Vec2),
+    /// Uniformly places instances in the field. specifies number of instances
+    Random(u32)
 }
 impl Default for FieldSpacing {
     fn default() -> Self {
@@ -101,24 +161,28 @@ impl FieldSpacing {
         match self {
             Self::Rect(spacing) => Self::Rect(*spacing),
             Self::Hex(radius) => Self::Rect(Vec2::splat(*radius)),
+            Self::Random(_) => Self::Rect(Vec2::ONE),
         }
     }
     pub fn as_hex(&self) -> Self {
         match self {
             Self::Rect(spacing) => Self::Hex(spacing.element_sum() * 0.5),
             Self::Hex(radius) => Self::Hex(*radius),
+            Self::Random(_) => Self::Hex(1.0),
         }
     }
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Hex(radius) => *radius > 0.0,
             Self::Rect(Vec2 { x, y }) => *x > 0.0 && *y > 0.0,
+            Self::Random(_) => true
         }
     }
     pub fn to_vec2(&self) -> Vec2 {
         match self {
             Self::Hex(r) => Vec2::splat(*r),
             Self::Rect(v) => *v,
+            Self::Random(_) => Vec2::ONE // use one so that jitter still does something in random spacing
         }
     }
 }
@@ -138,7 +202,6 @@ pub fn install(app: &mut App) {
 pub struct LoadedFieldDescView<'a> {
     pub field: &'a FieldDesc,
     pub carve_image: Option<&'a Image>,
-    pub carve_mesh: Option<&'a Mesh>,
 }
 impl FieldDesc {
     /// Resolve dependencies before extraction. Today descriptions have no handles,
@@ -146,33 +209,38 @@ impl FieldDesc {
     /// an unavailable asset is pending, not an invalid field.
     pub fn as_loaded_view<'a>(
         &'a self,
-        _images: &'a Assets<Image>,
-        _meshes: &'a Assets<Mesh>,
+        images: &'a Assets<Image>,
     ) -> Option<LoadedFieldDescView<'a>> {
-        Some(LoadedFieldDescView::new(self))
+        LoadedFieldDescView::new(self, images)
     }
 
     /// Deep-copy dependencies once, when the description or a dependency changes.
     pub fn clone_loaded(
         &self,
         images: &Assets<Image>,
-        meshes: &Assets<Mesh>,
     ) -> Option<LoadedFieldDesc> {
-        self.as_loaded_view(images, meshes)
+        self.as_loaded_view(images)
             .map(|view| view.to_owned())
     }
 }
 impl<'a> LoadedFieldDescView<'a> {
-    /// Asset-free adapter for the current FieldDesc schema.
-    pub fn new(field: &'a FieldDesc) -> Self {
-        Self {
-            field,
-            carve_image: None,
-            carve_mesh: None,
-        }
+    pub fn new(field: &'a FieldDesc, images: &'a Assets<Image>) -> Option<Self> {
+        let carve_image = match &field.path_carver{
+            FieldCarver::None => None,
+            FieldCarver::Image { image } => {
+                if let Some(image) = images.get(image.id()) {Some(image)}
+                else {return None;} // fail
+            }
+        };
+        Some(Self{field, carve_image})
     }
+    pub fn try_new(field: &'a FieldDesc) -> Option<Self> {
+        if let FieldCarver::Image {..} = field.path_carver {return None;}
+        Some(Self{field, carve_image: None})
+    }
+    
     pub fn approx_instances(&self) -> Result<u32, CornFieldError>{
-        if !self.field.is_valid() {return Err(CornFieldError::InvalidFieldDesc);}
+        self.field.is_valid()?;
         let count = FieldBase::from_field(self).instance_count();
         if count > MAX_CORN_INSTANCES as u64 {Err(CornFieldError::CountOverflow)}
         else {Ok(count as u32)}
@@ -180,9 +248,15 @@ impl<'a> LoadedFieldDescView<'a> {
     /// Snapshot borrowed assets for a task that may outlive this frame.
     pub fn to_owned(&self) -> LoadedFieldDesc {
         LoadedFieldDesc{
-            field: *self.field,
+            field: self.field.clone(),
             carve_image: self.carve_image.cloned(),
-            carve_mesh: self.carve_mesh.cloned(),
+        }
+    }
+    pub fn get_carver_half_extents(&self) -> Result<Vec2, InvalidFieldDesc>{
+        if let Some(image) = self.carve_image {
+            Ok(image.size_f32()*0.5)
+        } else {
+            Err(InvalidFieldDesc::ShapeCarverMismatch)
         }
     }
 }
@@ -195,14 +269,12 @@ impl<'a> LoadedFieldDescView<'a> {
 pub struct LoadedFieldDesc{
     pub field: FieldDesc,
     pub carve_image: Option<Image>,
-    pub carve_mesh: Option<Mesh>,
 }
 impl LoadedFieldDesc {
     pub fn as_view(&self) -> LoadedFieldDescView<'_> {
         LoadedFieldDescView {
             field: &self.field,
             carve_image: self.carve_image.as_ref(),
-            carve_mesh: self.carve_mesh.as_ref(),
         }
     }
 }

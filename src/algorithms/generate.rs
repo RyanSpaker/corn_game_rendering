@@ -2,9 +2,9 @@
 use std::f32::consts::TAU;
 
 use crate::{
-    CornFieldError, algorithms::{ASYNC_CPU_CHUNK, hash, random}, field::{FieldSpacing, LoadedFieldDesc, LoadedFieldDescView}, uniforms::CornData,
+    algorithms::{ASYNC_CPU_CHUNK, hash, random}, field::{FieldShape, FieldSpacing, LoadedFieldDescView}, uniforms::CornData,
 };
-use bevy::{color::color_difference::EuclideanDistance, prelude::*, tasks::{AsyncComputeTaskPool, Task, futures_lite::future::yield_now}};
+use bevy::{color::color_difference::EuclideanDistance, prelude::*, tasks::futures_lite::future::yield_now};
 
 pub const SQRT_3_OVER_2: f32 = 0.8660254037844386;
 const HEX_DIRECTIONS: [Vec2; 6] = [
@@ -48,8 +48,8 @@ pub enum FieldBase{
     }
 }
 // Saturate oversized axes so validation can reject their count without overflow.
-fn axis_count(half_extent: f32, spacing: f32) -> u32 {
-    ((f64::from(half_extent) * 2.0 / f64::from(spacing)).floor() + 1.0) as u32
+fn axis_count(length: f32, spacing: f32) -> u32 {
+    ((f64::from(length) / f64::from(spacing)).floor() + 1.0) as u32
 }
 impl FieldBase{
     /// Gets the field base for a rectangular, hexagonally spaced field. May not return Self::HexRect, in edge cases.
@@ -64,8 +64,8 @@ impl FieldBase{
         let x_step = radius/2.0;
         let y_step = x_step*3_f32.sqrt();
         // number of rows and columns that fit.
-        let x_dim = axis_count(half_extents.x, x_step);
-        let y_dim = axis_count(half_extents.y, y_step);
+        let x_dim = axis_count(half_extents.x*2.0, x_step);
+        let y_dim = axis_count(half_extents.y*2.0, y_step);
         let dimensions = UVec2::new(x_dim, y_dim);
         let x_length = (x_dim-1) as f32 * x_step;
         let y_length = (y_dim-1) as f32 * y_step;
@@ -80,8 +80,8 @@ impl FieldBase{
         if spacing == Vec2::INFINITY {
             return Self::Singleton;
         }
-        let x_dim = axis_count(half_extents.x, spacing.x);
-        let y_dim = axis_count(half_extents.y, spacing.y);
+        let x_dim = axis_count(half_extents.x*2.0, spacing.x);
+        let y_dim = axis_count(half_extents.y*2.0, spacing.y);
         let dimensions = UVec2::new(x_dim, y_dim);
         let x_length = if x_dim == 1 {0.0} else {(x_dim-1) as f32 * spacing.x};
         let y_length = if y_dim == 1 {0.0} else {(y_dim-1) as f32 * spacing.y};
@@ -92,11 +92,52 @@ impl FieldBase{
         );
         Self::Rect { origin, spacing, dimensions }
     }
+    /// Gets the field base for a hexagon field.
+    pub fn new_hexagon(radius: f32, spacing: f32) -> Self{
+        if radius == 0.0 {return Self::Empty;}
+        if spacing == f32::INFINITY {return Self::Singleton;}
+        let rings = axis_count(radius, spacing*SQRT_3_OVER_2);
+        Self::Hexagon { spacing, rings }
+    }
+    /// Gets the field base for a circle of uniform random positions.
+    pub fn new_rand_circ(radius: f32, seed: u32, instances: u32) -> Self{
+        if instances == 0 {Self::Empty}
+        else {Self::RandomCircle { seed, radius, instances }}
+    }
+    /// Gets the field base for a circle of uniform random positions.
+    pub fn new_rand_rect(half_extents: Vec2, seed: u32, instances: u32) -> Self{
+        if instances == 0 {Self::Empty}
+        else {Self::RandomSquare { seed, half_extents, instances }}
+    }
     /// Gets a base from the field descriptor. 
-    pub fn from_field(desc: &LoadedFieldDescView) -> FieldBase{
-        match desc.field.spacing {
-            FieldSpacing::Hex(radius) => Self::new_hexrect(&desc.field.half_extents, radius),
-            FieldSpacing::Rect(spacing) => Self::new_rect(&desc.field.half_extents, spacing)
+    pub fn from_field(desc: &LoadedFieldDescView) -> FieldBase {
+        match &(desc.field.shape, desc.field.spacing) {
+            (FieldShape::Empty, _) => FieldBase::Empty,
+            (FieldShape::Rectangular(half), FieldSpacing::Hex(radius)) => 
+                FieldBase::new_hexrect(half, *radius),
+            (FieldShape::FromCarver, FieldSpacing::Hex(radius)) => 
+                FieldBase::new_hexrect(&desc.get_carver_half_extents().expect("Field should have been validated in extract"), *radius),
+            
+            (FieldShape::Rectangular(half), FieldSpacing::Rect(spacing)) => 
+                FieldBase::new_rect(half, *spacing),
+            (FieldShape::Circular(radius), FieldSpacing::Rect(spacing)) => 
+                FieldBase::new_rect(&Vec2::splat(*radius), *spacing),
+            (FieldShape::FromCarver, FieldSpacing::Rect(spacing)) => 
+                FieldBase::new_rect(&desc.get_carver_half_extents().expect("Field should have been validated in extract"), *spacing),
+            
+            (FieldShape::Circular(radius) | FieldShape::Hexagon(radius), FieldSpacing::Hex(spacing)) => 
+                FieldBase::new_hexagon(*radius, *spacing),
+
+            (FieldShape::Circular(radius), FieldSpacing::Random(instances)) =>
+                FieldBase::new_rand_circ(*radius, desc.field.seed, *instances),
+                
+            (FieldShape::Rectangular(half), FieldSpacing::Random(instances)) =>
+                FieldBase::new_rand_rect(*half, desc.field.seed, *instances),
+            (FieldShape::FromCarver, FieldSpacing::Random(instances)) => 
+                FieldBase::new_rand_rect(desc.get_carver_half_extents().expect("Field should have been validated in extract"), desc.field.seed, *instances),
+            
+            (FieldShape::Hexagon(_), FieldSpacing::Rect(_)) => panic!("Field has invalid shape (Hexagon) and spacing (Rect). Should have been caught in extract."),
+            (FieldShape::Hexagon(_), FieldSpacing::Random(_)) => panic!("Field has invalid shape (Hexagon) and spacing (Random). Should have been caught in extract."),
         }
     }
     /// Calculates the instance count this field base will generate
@@ -221,13 +262,16 @@ impl Iterator for FieldBaseIter{
 }
 
 /// Behaviour for defining shapes for the corn field to match
-pub enum FieldShape{
+pub enum ShapeCarver{
     None,
     Circle(f32)
 }
-impl FieldShape{
-    pub fn from_field(_field: &LoadedFieldDescView) -> FieldShape{
-        FieldShape::None
+impl ShapeCarver{
+    pub fn from_field(field: &LoadedFieldDescView) -> ShapeCarver{
+        match field.field.shape{
+            FieldShape::Circular(radius) => Self::Circle(radius),
+            _ => Self::None
+        }
     }
     pub fn contains(&self, point: &Vec2) -> bool{
         match self{
@@ -286,7 +330,7 @@ pub async fn generate_instances<'a>(
 ) -> Vec<CornData>{
     let base = FieldBase::from_field(&field);
     let count = base.instance_count() as u32;
-    let shape = FieldShape::from_field(&field);
+    let shape = ShapeCarver::from_field(&field);
     let carver = PathCarver::from_field(&field);
     let seed = field.field.seed;
     let spacing = field.field.spacing.to_vec2();
@@ -304,8 +348,8 @@ pub async fn generate_instances<'a>(
         if !shape.contains(&pos) {continue;}
         // Jitter and true position
         let mut rand = hash(instance as u32 ^ seed);
-        let x_jitter = random(rand); rand = hash(rand);
-        let y_jitter = random(rand); rand = hash(rand);
+        let x_jitter = random(rand)*2.0 - 1.0; rand = hash(rand);
+        let y_jitter = random(rand)*2.0 - 1.0; rand = hash(rand);
         let jitter = Vec2::new(x_jitter, y_jitter)*spacing*field.field.jitter;
         let position = pos+jitter;
         if carver.should_carve(&field, &position) {continue;}
@@ -317,7 +361,7 @@ pub async fn generate_instances<'a>(
         let scale = scale*scale_range.x + scale_range.y;
         // Finished
         instances.push(CornData{
-            offset: position, scale, rotation, uuid: 0, enabled: 1
+            offset: position, scale, rotation, uuid: instance as u32, enabled: 1
         });
     }
     instances

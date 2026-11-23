@@ -1,15 +1,6 @@
 //! Changed-field extraction and ownership of field inputs and source buffers.
 use crate::{
-    CornFieldError,
-    algorithms::generate::{FieldBase, FieldShape, PathCarver, generate_instances},
-    asset::{CornAsset, CornModel},
-    field::{CornField, FieldSpacing, LoadedFieldDescView},
-    material::{CornMaterial, CornMaterialHandle},
-    pipeline::{CornDrawMode, CornGenerator, CornPipelineConfig, GenerationBackend},
-    render::{bindgroup, blank_buffer, data_buffer},
-    shaders::{CornLayout, CornPipelineCache},
-    uniforms::{CornData, GenerationUniform},
-    util::{
+    CornFieldError, algorithms::generate::{FieldBase, PathCarver, ShapeCarver, generate_instances}, asset::{CornAsset, CornModel}, field::{CornField, FieldSpacing, LoadedFieldDescView}, material::{CornMaterial, CornMaterialHandle}, pipeline::{CornDrawMode, CornGenerator, CornPipelineConfig, GenerationBackend}, render::{bindgroup, blank_buffer, data_buffer}, shaders::{CornLayout, CornPipelineCache}, uniforms::{CornData, GenerationUniform}, util::{
         resource_allocator::*,
         validation::{Requirement, SystemFeatures},
     },
@@ -32,17 +23,11 @@ use bevy::{
 use std::sync::Arc;
 
 pub type ChangedFieldFilter = (
-    With<CornField>,
-    With<CornMaterialHandle>,
-    With<CornPipelineConfig>,
-    With<CornModel>,
+    With<CornField>, With<CornMaterialHandle>, With<CornPipelineConfig>, With<CornModel>,
     Or<(
-        Changed<CornField>,
-        Changed<CornPipelineConfig>,
-        Changed<CornMaterialHandle>,
-        AssetChanged<CornMaterialHandle>,
-        Changed<CornModel>,
-        AssetChanged<CornModel>,
+        Changed<CornField>, Changed<CornPipelineConfig>,
+        Changed<CornMaterialHandle>, AssetChanged<CornMaterialHandle>,
+        Changed<CornModel>, AssetChanged<CornModel>,
     )>,
 );
 
@@ -200,7 +185,7 @@ fn check_field_changes(
 /// Keep GPU feature support next to the adapter. Shapes/carvers fall back to the
 /// CPU until the shader ABI can represent them; generation itself stays generic.
 fn gpu_generation_supported(view: &LoadedFieldDescView<'_>) -> bool {
-    matches!(FieldShape::from_field(view), FieldShape::None)
+    matches!(ShapeCarver::from_field(view), ShapeCarver::None)
         && matches!(PathCarver::from_field(view), PathCarver::None)
         && matches!(
             FieldBase::from_field(view),
@@ -288,7 +273,6 @@ fn extract_fields(
     >,
     changes: Extract<Res<CornFieldChanges>>,
     images: Extract<Res<Assets<Image>>>,
-    meshes: Extract<Res<Assets<Mesh>>>,
     models: Extract<Res<Assets<CornAsset>>>,
     previous: Query<(
         &ExtractedCornField,
@@ -321,11 +305,11 @@ fn extract_fields(
         }
         // Resolve borrowed inputs before creating a task or a shader uniform.
         let loaded = match &*field {
-            CornField::Generated(desc) if rebuild_source => desc.as_loaded_view(&images, &meshes),
+            CornField::Generated(desc) if rebuild_source => desc.as_loaded_view(&images),
             _ => None,
         };
         if let Some(view) = &loaded {
-            resolved.gpu_generation &= view.field.is_valid() && gpu_generation_supported(view);
+            resolved.gpu_generation &= view.field.is_valid().is_ok() && gpu_generation_supported(view);
         } else if !rebuild_source {
             // This also preserves a description-specific GPU fallback.
             resolved = old.unwrap().0.resolved;
@@ -427,7 +411,7 @@ fn extract_fields(
                     let uniform = data_buffer(
                         &mut allocator,
                         "corn generation",
-                        Box::new([GenerationUniform::new(view.field)]),
+                        Box::new([GenerationUniform::new(view.field, &images).unwrap()]),
                         BufferUsages::UNIFORM,
                     );
                     let bindgroup = bindgroup(
@@ -467,7 +451,6 @@ fn extract_procedural_jobs(
     mut commands: Commands,
     fields: Extract<Query<&CornField>>,
     images: Extract<Res<Assets<Image>>>,
-    meshes: Extract<Res<Assets<Mesh>>>,
     mut procedural: Query<
         (
             Entity,
@@ -492,7 +475,7 @@ fn extract_procedural_jobs(
         let Ok(CornField::Generated(desc)) = fields.get(main.id()) else {
             continue;
         };
-        if let Some(view) = desc.as_loaded_view(&images, &meshes) {
+        if let Some(view) = desc.as_loaded_view(&images) {
             start_cpu_generation(
                 entity,
                 view,
