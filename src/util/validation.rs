@@ -59,6 +59,10 @@ impl Requirement {
 
 #[derive(Debug, Resource)]
 pub(crate) struct SystemFeatures {
+    // Computed limits
+    pub gpu_generation: bool,
+    pub gpu_compaction: bool,
+    // Cloned Limits
     compute_shaders: bool,
     indirect_execution: bool,
     indirect_first_instance: bool,
@@ -73,7 +77,9 @@ impl SystemFeatures {
         let limits = device.limits();
         let adapter_flags = adapter.get_downlevel_capabilities().flags;
         let device_flags = device.features();
-        Self {
+        let mut features = Self {
+            gpu_compaction: false,
+            gpu_generation: false,
             compute_shaders: adapter_flags.contains(DownlevelFlags::COMPUTE_SHADERS),
             indirect_execution: adapter_flags.contains(DownlevelFlags::INDIRECT_EXECUTION),
             indirect_first_instance: device_flags.contains(WgpuFeatures::INDIRECT_FIRST_INSTANCE),
@@ -88,19 +94,16 @@ impl SystemFeatures {
             max_compute_workgroup_size_x: limits.max_compute_workgroup_size_x,
             max_compute_invocations_per_workgroup: limits.max_compute_invocations_per_workgroup,
             max_compute_workgroup_storage_size: limits.max_compute_workgroup_storage_size,
-        }
+        };
+        features.gpu_generation = features.is_supported(GPU_GENERATION_REQS.iter());
+        features.gpu_compaction = features.is_supported(GPU_COMPACTION_REQS.iter());
+        features
     }
     pub fn is_supported<'a>(
         &self,
         mut requirements: impl Iterator<Item = &'a Requirement>,
     ) -> bool {
         requirements.all(|req| req.is_supported(self))
-    }
-    pub fn can_generate(&self) -> bool{
-        self.is_supported(GPU_GENERATION_REQS.iter())
-    }
-    pub fn can_compact(&self) -> bool{
-        self.is_supported(GPU_COMPACTION_REQS.iter())
     }
 }
 impl FromWorld for SystemFeatures {

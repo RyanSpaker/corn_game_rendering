@@ -391,7 +391,6 @@ mod test {
             CornAssetPlugin::default(),
         ));
         app.insert_resource(CompressedImageFormatSupport(CompressedImageFormats::all()));
-        app.init_asset::<crate::pipeline::CornPipelineConfig>();
         app.finish();
         app.cleanup();
         app

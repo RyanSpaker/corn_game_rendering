@@ -8,7 +8,7 @@ pub fn generated_bounds(
     field: &LoadedFieldDescView<'_>,
     model: &CornAsset,
 ) -> Option<Aabb> {
-    let desc = field.field();
+    let desc = field.field;
     field.approx_instances().ok()?;
     // Horizontal
     let base_extents = FieldBase::from_field(field).half_extents();

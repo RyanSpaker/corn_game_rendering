@@ -25,7 +25,6 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut configs: ResMut<Assets<CornPipelineConfig>>,
     mut corn_mats: ResMut<Assets<CornMaterial>>,
 ) {
     commands.spawn((
@@ -66,11 +65,11 @@ fn setup(
             spacing: FieldSpacing::Hex(1.0),
             ..default()
         }),
-        CornPipeline(configs.add(CornPipelineConfig {
+        CornPipelineConfig {
             generator: CornGenerator::PreGenerated,
             draw_mode: CornDrawMode::Gpu { multi_draw: true },
             ..Default::default()
-        })),
+        },
         CornMaterialHandle(corn_mats.add(CornMaterial {
             color: GREEN.into(),
             lod_distances: vec![5.0, 10.0, 20.0, 100.0, 500.0],

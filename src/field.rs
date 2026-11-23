@@ -136,9 +136,9 @@ pub fn install(app: &mut App) {
 /// Queries and algorithms borrow this view; it must not outlive its asset stores.
 #[derive(Debug, Clone, Copy)]
 pub struct LoadedFieldDescView<'a> {
-    field: &'a FieldDesc,
-    carve_image: Option<&'a Image>,
-    carve_mesh: Option<&'a Mesh>,
+    pub field: &'a FieldDesc,
+    pub carve_image: Option<&'a Image>,
+    pub carve_mesh: Option<&'a Mesh>,
 }
 impl FieldDesc {
     /// Resolve dependencies before extraction. Today descriptions have no handles,
@@ -171,15 +171,6 @@ impl<'a> LoadedFieldDescView<'a> {
             carve_mesh: None,
         }
     }
-    pub fn field(&self) -> &'a FieldDesc {
-        self.field
-    }
-    pub fn carve_image(&self) -> Option<&'a Image> {
-        self.carve_image
-    }
-    pub fn carve_mesh(&self) -> Option<&'a Mesh> {
-        self.carve_mesh
-    }
     pub fn approx_instances(&self) -> Result<u32, CornFieldError>{
         if !self.field.is_valid() {return Err(CornFieldError::InvalidFieldDesc);}
         let count = FieldBase::from_field(self).instance_count();
@@ -188,40 +179,30 @@ impl<'a> LoadedFieldDescView<'a> {
     }
     /// Snapshot borrowed assets for a task that may outlive this frame.
     pub fn to_owned(&self) -> LoadedFieldDesc {
-        LoadedFieldDesc(std::sync::Arc::new(LoadedFieldData {
+        LoadedFieldDesc{
             field: *self.field,
             carve_image: self.carve_image.cloned(),
             carve_mesh: self.carve_mesh.cloned(),
-        }))
+        }
     }
 }
+
 
 /// Immutable, shared task input. Cloning this type only increments an Arc count.
 /// Replace the snapshot on change; never mutate a description independently of
 /// its resolved assets. Cache derived carvers alongside it when handles arrive.
 #[derive(Debug, Clone, Component)]
-pub struct LoadedFieldDesc(std::sync::Arc<LoadedFieldData>);
-#[derive(Debug)]
-struct LoadedFieldData {
-    field: FieldDesc,
-    carve_image: Option<Image>,
-    carve_mesh: Option<Mesh>,
+pub struct LoadedFieldDesc{
+    pub field: FieldDesc,
+    pub carve_image: Option<Image>,
+    pub carve_mesh: Option<Mesh>,
 }
 impl LoadedFieldDesc {
     pub fn as_view(&self) -> LoadedFieldDescView<'_> {
         LoadedFieldDescView {
-            field: &self.0.field,
-            carve_image: self.0.carve_image.as_ref(),
-            carve_mesh: self.0.carve_mesh.as_ref(),
+            field: &self.field,
+            carve_image: self.carve_image.as_ref(),
+            carve_mesh: self.carve_mesh.as_ref(),
         }
-    }
-    pub fn field(&self) -> &FieldDesc {
-        &self.0.field
-    }
-    pub fn carve_image(&self) -> Option<&Image> {
-        self.0.carve_image.as_ref()
-    }
-    pub fn carve_mesh(&self) -> Option<&Mesh> {
-        self.0.carve_mesh.as_ref()
     }
 }

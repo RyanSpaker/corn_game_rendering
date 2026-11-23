@@ -168,13 +168,13 @@ impl FromWorld for CornPipelineCache {
             mesh_pipeline: world.resource::<MeshPipeline>().clone()
         };
 
-        if features.can_generate(){
+        if features.gpu_generation{
             corn_cache.layouts.insert(
                 CornLayout::Generate, 
                 cache.get_bind_group_layout(&get_generate_layout())
             );
         }
-        if features.can_compact(){
+        if features.gpu_compaction{
             corn_cache.layouts.insert(
                 CornLayout::Scan, 
                 cache.get_bind_group_layout(&get_scan_layout())

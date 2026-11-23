@@ -53,7 +53,7 @@ pub mod prelude {
         field::{CornField, FieldDesc, FieldSpacing, LoadedFieldDesc, LoadedFieldDescView},
         material::{CornMaterial, CornMaterialHandle},
         pipeline::{
-            CornDrawMode, CornGenerator, CornPipeline, CornPipelineConfig, GenerationBackend,
+            CornDrawMode, CornGenerator, CornPipelineConfig, GenerationBackend,
         },
     };
 }

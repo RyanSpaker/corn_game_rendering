@@ -2,9 +2,9 @@
 use std::f32::consts::TAU;
 
 use crate::{
-    CornFieldError, algorithms::{ASYNC_CPU_CHUNK, hash, random}, field::{FieldSpacing, LoadedFieldDescView}, uniforms::CornData,
+    CornFieldError, algorithms::{ASYNC_CPU_CHUNK, hash, random}, field::{FieldSpacing, LoadedFieldDesc, LoadedFieldDescView}, uniforms::CornData,
 };
-use bevy::{color::color_difference::EuclideanDistance, prelude::*, tasks::futures_lite::future::yield_now};
+use bevy::{color::color_difference::EuclideanDistance, prelude::*, tasks::{AsyncComputeTaskPool, Task, futures_lite::future::yield_now}};
 
 pub const SQRT_3_OVER_2: f32 = 0.8660254037844386;
 const HEX_DIRECTIONS: [Vec2; 6] = [
@@ -93,10 +93,10 @@ impl FieldBase{
         Self::Rect { origin, spacing, dimensions }
     }
     /// Gets a base from the field descriptor. 
-    pub fn from_field(desc: &LoadedFieldDescView) -> Self{
-        match desc.field().spacing {
-            FieldSpacing::Hex(radius) => Self::new_hexrect(&desc.field().half_extents, radius),
-            FieldSpacing::Rect(spacing) => Self::new_rect(&desc.field().half_extents, spacing)
+    pub fn from_field(desc: &LoadedFieldDescView) -> FieldBase{
+        match desc.field.spacing {
+            FieldSpacing::Hex(radius) => Self::new_hexrect(&desc.field.half_extents, radius),
+            FieldSpacing::Rect(spacing) => Self::new_rect(&desc.field.half_extents, spacing)
         }
     }
     /// Calculates the instance count this field base will generate
@@ -238,10 +238,9 @@ impl FieldShape{
 }
 
 /// Behaviour for carving paths into the generated positions
-pub enum PathCarver<'a>{
+pub enum PathCarver{
     None,
     Image{
-        image: &'a Image, 
         origin: Vec2, 
         pixels_per_unit: Vec2,
         carve_on: Color,
@@ -249,14 +248,15 @@ pub enum PathCarver<'a>{
         carve_outside: bool
     }
 }
-impl PathCarver<'_>{
-    pub fn from_field<'a>(_field: &'a LoadedFieldDescView) -> PathCarver<'a>{
+impl PathCarver{
+    pub fn from_field(_field: &LoadedFieldDescView) -> PathCarver{
         PathCarver::None
     }
-    pub fn should_carve(&self, point: &Vec2) -> bool{
+    pub fn should_carve(&self, field: &LoadedFieldDescView, point: &Vec2) -> bool{
         match self{
             Self::None => false,
-            Self::Image { image, origin, pixels_per_unit, carve_on, carve_outside, keep_on } => {
+            Self::Image { origin, pixels_per_unit, carve_on, carve_outside, keep_on } => {
+                let image = field.carve_image.expect("PathCarver and Field mismatch");
                 let loc = (point - origin)*pixels_per_unit;
                 let percents = loc.fract();
                 let loc = loc.as_uvec2();
@@ -281,22 +281,22 @@ impl PathCarver<'_>{
 }
 
 /// Asynchronous instance generation. 
-pub async fn generate_instances(
-    field: &LoadedFieldDescView<'_>
-) -> Result<Vec<CornData>, CornFieldError>{
-    let count = field.approx_instances()?;
+pub async fn generate_instances<'a>(
+    field: LoadedFieldDescView<'a>
+) -> Vec<CornData>{
     let base = FieldBase::from_field(&field);
+    let count = base.instance_count() as u32;
     let shape = FieldShape::from_field(&field);
     let carver = PathCarver::from_field(&field);
-    let seed = field.field().seed;
-    let spacing = field.field().spacing.to_vec2();
+    let seed = field.field.seed;
+    let spacing = field.field.spacing.to_vec2();
     let spacing = Vec2::new(
         if spacing.x.is_finite() {spacing.x} else {0.0},
         if spacing.y.is_finite() {spacing.y} else {0.0},
     );
-    let scale_range = field.field().scale_range;
+    let scale_range = field.field.scale_range;
     let scale_range = Vec2::new(scale_range.y - scale_range.x, scale_range.x);
-    let origin = field.field().center;
+    let origin = field.field.center;
     let mut instances = Vec::with_capacity(count as usize);
     for (instance, pos) in base.into_iter().enumerate() {
         if instance.is_multiple_of(ASYNC_CPU_CHUNK) {yield_now().await;}
@@ -306,9 +306,9 @@ pub async fn generate_instances(
         let mut rand = hash(instance as u32 ^ seed);
         let x_jitter = random(rand); rand = hash(rand);
         let y_jitter = random(rand); rand = hash(rand);
-        let jitter = Vec2::new(x_jitter, y_jitter)*spacing*field.field().jitter;
+        let jitter = Vec2::new(x_jitter, y_jitter)*spacing*field.field.jitter;
         let position = pos+jitter;
-        if carver.should_carve(&position) {continue;}
+        if carver.should_carve(&field, &position) {continue;}
         let position = origin + Vec3::new(position.x, 0.0, position.y);
         // rotation scale
         let rotation = random(rand)*TAU; rand = hash(rand);
@@ -320,6 +320,6 @@ pub async fn generate_instances(
             offset: position, scale, rotation, uuid: 0, enabled: 1
         });
     }
-    Ok(instances)
+    instances
 }
 

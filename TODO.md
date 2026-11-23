@@ -1,6 +1,6 @@
 - Implement `CornGenerator::ProceduralVertex` with a separate pipeline; the current draw shader only consumes prepared instances.
 - Analyze GPU resource recovery and ensure rendering works after device loss.
-- Rewrite: render.rs, algorithms.rs, validation.rs
+- Rewrite: render.rs
 - Add Shadows, textures
 - Update to 20.1 and wesl shaders
 - Fix error spam (extract only on changes)

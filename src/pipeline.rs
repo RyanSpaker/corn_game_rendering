@@ -4,18 +4,8 @@ use bevy::{
     render::render_asset::{PrepareAssetError, RenderAsset, RenderAssetPlugin}
 };
 
-#[derive(Component, Reflect, Debug, Clone)]
-#[reflect(Component)]
-pub struct CornPipeline(pub Handle<CornPipelineConfig>);
-impl AsAssetId for CornPipeline {
-    type Asset = CornPipelineConfig;
-    fn as_asset_id(&self) -> AssetId<Self::Asset> {
-        self.0.id()
-    }
-}
-
 /// Structural choices shared by any number of fields. Changes apply at runtime.
-#[derive(Asset, Reflect, Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq, Hash, Default)]
 #[reflect(Clone)]
 pub struct CornPipelineConfig {
     /// Method used to generate instances
@@ -40,7 +30,7 @@ pub enum GenerationBackend {
     #[default]
     Auto,
     /// Complete the async CPU routine on the render thread in the current frame.
-    Cpu,
+    CpuBlocking,
     /// Run CPU work on Bevy's AsyncComputeTaskPool without waiting for completion.
     CpuAsync,
     /// Run work inside of a compute shader
@@ -53,8 +43,8 @@ pub enum CornDrawMode {
     Auto,
     /// Run prepasses on the cpu and upload data to gpu per frame.
     Cpu {
-        /// Whether the prepass should be asynchronous across potentially multiple frames.
-        run_async: bool,
+        /// Whether the prepass should block per frame.
+        block: bool,
     },
     /// Do work on the gpu
     Gpu {
@@ -63,23 +53,6 @@ pub enum CornDrawMode {
     },
 }
 
-impl RenderAsset for CornPipelineConfig {
-    type SourceAsset = Self;
-    type Param = ();
-    fn prepare_asset(
-        source_asset: Self::SourceAsset,
-        _: AssetId<Self::SourceAsset>,
-        _: &mut bevy::ecs::system::SystemParamItem<Self::Param>,
-        _: Option<&Self>,
-    ) -> Result<Self, PrepareAssetError<Self::SourceAsset>> {
-        Ok(source_asset)
-    }
-}
-
 pub fn install(app: &mut App) {
-    app.register_type::<CornPipeline>()
-        .register_type::<CornPipelineConfig>()
-        .init_asset::<CornPipelineConfig>()
-        .register_asset_reflect::<CornPipelineConfig>()
-        .add_plugins(RenderAssetPlugin::<CornPipelineConfig>::default());
+    app.register_type::<CornPipelineConfig>();
 }
