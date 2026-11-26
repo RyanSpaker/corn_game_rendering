@@ -188,7 +188,7 @@ impl FieldSpacing {
 }
 
 impl SyncComponent<RenderApp> for CornField {
-    type Target = crate::render::ExtractedCornField;
+    type Target = crate::extract::ExtractedCornField;
 }
 
 pub fn install(app: &mut App) {
@@ -260,7 +260,6 @@ impl<'a> LoadedFieldDescView<'a> {
         }
     }
 }
-
 
 /// Immutable, shared task input. Cloning this type only increments an Arc count.
 /// Replace the snapshot on change; never mutate a description independently of

@@ -1,4 +1,4 @@
-use bevy::{prelude::*, render::{RenderApp, extract_resource::ExtractResource}};
+use bevy::{extract::extract_resource::ExtractResourcePlugin, prelude::*, render::{RenderApp, extract_resource::ExtractResource}};
 
 /// Inspector-editable quality budget and logging. CPU/GPU pass times and GPU
 /// counts are also published to DiagnosticsStore by RenderDiagnosticsPlugin.
@@ -22,6 +22,7 @@ impl Default for CornRenderSettings {
 pub fn install(app: &mut App){
     app
         .register_type::<CornRenderSettings>()
-        .init_resource::<CornRenderSettings>();
+        .init_resource::<CornRenderSettings>()
+        .add_plugins(ExtractResourcePlugin::<CornRenderSettings, RenderApp>::default());
 }
 

@@ -1,26 +1,31 @@
 //! Changed-field extraction and ownership of field inputs and source buffers.
 use crate::{
-    CornFieldError, algorithms::generate::{FieldBase, PathCarver, ShapeCarver, generate_instances}, asset::{CornAsset, CornModel}, field::{CornField, FieldSpacing, LoadedFieldDescView}, material::{CornMaterial, CornMaterialHandle}, pipeline::{CornDrawMode, CornGenerator, CornPipelineConfig, GenerationBackend}, render::{bindgroup, blank_buffer, data_buffer}, shaders::{CornLayout, CornPipelineCache}, uniforms::{CornData, GenerationUniform}, util::{
+    CornFieldError, algorithms::generate::{FieldBase, PathCarver, ShapeCarver, generate_instances}, asset::{CornAsset, CornModel}, field::{CornField, FieldSpacing, LoadedFieldDescView}, material::{CornMaterial, CornMaterialHandle}, pipeline::{CornDrawMode, CornGenerator, CornPipelineConfig, GenerationBackend}, render::{CornDrawInvocation, CornRenderContext, CornRenderDecider}, shaders::{CornLayout, CornPipelineCache}, uniforms::{CornData, GenerationUniform}, util::{
         resource_allocator::*,
         validation::{Requirement, SystemFeatures},
     },
 };
 use bevy::{
-    asset::AssetEventSystems,
-    ecs::{entity::EntityHashSet, lifecycle::HookContext, world::DeferredWorld},
-    pbr::MeshUniform,
-    prelude::*,
-    render::{
-        Extract, RenderApp,
-        camera::{DirtySpecializationSystems, DirtySpecializations},
-        render_resource::{BindGroup, BufferUsages, GpuArrayBufferIndex},
-        renderer::RenderDevice,
-        sync_world::{MainEntity, RenderEntity},
-    },
-    tasks::{AsyncComputeTaskPool, Task, block_on},
-    transform::TransformSystems,
+    asset::AssetEventSystems, ecs::{entity::EntityHashSet, lifecycle::HookContext, query::ROQueryItem, system::{SystemParamItem, lifetimeless::{Read, SRes}}, world::DeferredWorld}, pbr::{MeshTransforms, MeshUniform}, prelude::*, render::{
+        Extract, RenderApp, camera::{DirtySpecializationSystems, DirtySpecializations}, 
+        mesh::{RenderMesh, RenderMeshBufferInfo, allocator::MeshAllocator}, 
+        render_asset::RenderAssets, render_resource::{BindGroup, BufferSlice, BufferUsages, GpuArrayBufferIndex, IndexFormat}, 
+        renderer::RenderDevice, sync_world::{MainEntity, RenderEntity},
+    }, tasks::{AsyncComputeTaskPool, Task, block_on}, transform::TransformSystems,
 };
 use std::sync::Arc;
+
+/*
+    Requirements:
+    - Code does not panic due to invalid operations or unsupported features
+    - Instance data is not recreated on changes that don't influence generation (ex: color)
+    - Render invalidation with valid corn generation should allow generation while disabling rendering.
+    - Low frame cost
+    - Async generation started in extract, polled later in render schedule
+
+    - Instance Data knows its resolved type, its data, and a revision for the field that it generated from. On field change, the InstanceData is recreated (maybe hash parameters?)
+    - On pipeline change, instance data is only recreated if its resolved type changes.
+*/
 
 pub type ChangedFieldFilter = (
     With<CornField>, With<CornMaterialHandle>, With<CornPipelineConfig>, With<CornModel>,
@@ -31,15 +36,18 @@ pub type ChangedFieldFilter = (
     )>,
 );
 
+pub struct CornGenerationConfig{
+    pub gpu: bool,
+    pub cpu_async: bool,
+    
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResolvedCornConfig {
-    pub gpu_generation: bool,
-    pub async_generation: bool,
-    pub gpu_compaction: bool,
-    pub async_compaction: bool,
-    pub draw_mode: CornDrawMode,
+    generation: GenerationMethod
 }
-fn resolve(config: &CornPipelineConfig, features: &SystemFeatures) -> ResolvedCornConfig {
+fn resolve(field: &CornField, config: &CornPipelineConfig, features: &SystemFeatures) -> ResolvedCornConfig {
+    
     let gpu_generation = features.gpu_generation
         && !matches!(
             config.generation_backend,
@@ -77,12 +85,58 @@ fn resolve(config: &CornPipelineConfig, features: &SystemFeatures) -> ResolvedCo
 #[component(on_remove = remove_field_resources)]
 pub struct ExtractedCornField {
     pub model: AssetId<CornAsset>,
+    pub mesh: AssetId<Mesh>,
     pub material: AssetId<CornMaterial>,
     pub resolved: ResolvedCornConfig,
-    pub world_from_field: Mat4,
+    pub mesh_transforms: MeshTransforms,
     pub radius: f32,
     /// Changes to material/model data must also invalidate CPU compaction caches.
     pub(crate) revision: u64,
+}
+
+// Logic to resolve the correct render info from a CornField entity and world resources.
+pub struct CornDrawContext<'w>{
+    field: &'w ExtractedCornField,
+    meshes: &'w RenderAssets<RenderMesh>,
+    mesh_allocator: &'w MeshAllocator
+}
+impl CornRenderDecider for ExtractedCornField{
+    type Context<'w> = CornDrawContext<'w>;
+    type Param = (
+        SRes<RenderAssets<RenderMesh>>,
+        SRes<MeshAllocator>,
+    );
+    type ViewQuery = ();
+    type ItemQuery = Read<ExtractedCornField>;
+
+    /// Makes the context struct
+    fn build_context<'w>(
+        (meshes, mesh_allocator): SystemParamItem<'w, '_, Self::Param>,
+        _: ROQueryItem<'w, '_, Self::ViewQuery>, 
+        field: ROQueryItem<'w, '_, Self::ItemQuery>
+    ) -> CornDrawContext<'w>{
+        CornDrawContext{
+            field,
+            meshes: meshes.into_inner(),
+            mesh_allocator: mesh_allocator.into_inner()
+        }
+    }
+}
+impl<'w> CornRenderContext<'w> for CornDrawContext<'w>{
+    /// Returns whether this field uses an instance buffer when drawing
+    fn uses_instance_buffer(&self) -> bool{todo!();}
+    /// Finds the instance buffer used for rendering. Returns None if not ready, or not used.
+    fn get_instance_buffer(&self) -> Option<BufferSlice<'w>>{todo!();}
+    /// Builds the draw invocation using the fields config and relevant components/resources
+    fn get_draw_invocation(&self) -> Option<CornDrawInvocation<'w>>{todo!();}
+    /// Gets the vertex and index buffers and the index_format, returning None if not ready
+    fn get_mesh_buffers(&self) -> Option<(BufferSlice<'w>, BufferSlice<'w>, IndexFormat)>{
+        let mesh = self.meshes.get(self.field.mesh)?;
+        let vertex = self.mesh_allocator.mesh_vertex_slice(&self.field.mesh)?.buffer.slice(..);
+        let index = self.mesh_allocator.mesh_index_slice(&self.field.mesh)?.buffer.slice(..);
+        let RenderMeshBufferInfo::Indexed {index_format, ..} = mesh.buffer_info else {return None;};
+        Some((vertex, index, index_format))
+    }
 }
 
 #[derive(Component, Debug)]

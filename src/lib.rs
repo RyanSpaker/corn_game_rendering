@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 #![recursion_limit = "256"]
+
 pub mod algorithms;
 pub mod asset;
 pub mod uniforms;
@@ -11,6 +12,8 @@ pub mod pipeline;
 pub mod render;
 pub mod util;
 pub mod shaders;
+pub mod mesh_binding;
+pub mod generation;
 mod dev;
 
 use bevy::{prelude::*, render::diagnostic::RenderDiagnosticsPlugin};
@@ -40,6 +43,7 @@ impl Plugin for CornRenderingPlugin {
         diagnostics::install(app);
         render::install(app);
         shaders::install(app);
+        mesh_binding::install(app);
         
         dev::inspector::register(app);
     }

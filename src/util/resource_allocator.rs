@@ -1,7 +1,9 @@
 use bevy::{
-    asset::UntypedAssetId, platform::collections::{HashMap, HashSet}, prelude::*, render::{Render, RenderApp, RenderSystems, render_resource::*, renderer::{RenderDevice, RenderQueue}}
+    asset::UntypedAssetId, ecs::system::SystemParam, platform::collections::{HashMap, HashSet}, prelude::*, render::{Render, RenderApp, RenderSystems, mesh::{MeshMetadataFallbackBuffer, allocator::MeshAllocator}, render_resource::*, renderer::{RenderDevice, RenderQueue}}
 };
 use bytemuck::Pod;
+
+use crate::mesh_binding::CornMeshUniforms;
 
 /// An index into the hashmaps of CornRenderAllocator. used to describe both bindgroups and buffers, with ids overlapping between them.
 pub type CornResourceId = usize;
@@ -16,8 +18,10 @@ pub struct CornResourceAllocator{
     next_buffer_id: CornResourceId,
     /// List of unprepared buffer indices
     unprepared_buffers: HashSet<CornResourceId>,
+
     /// A tracked map of buffer ids owned by an asset id, used by the unload method of render asset to free up stale resources.
     owned_buffers: HashMap<UntypedAssetId, HashSet<CornResourceId>>,
+    
     /// Set of all cached bindgroups
     bindgroups: HashMap<CornResourceId, CornBindGroup>,
     /// Next id to be given out as a bindgroup id
@@ -26,6 +30,8 @@ pub struct CornResourceAllocator{
     unprepared_buffer_bindgroups: HashSet<CornResourceId>,
     /// List of unprepared bindgroup indices
     unprepared_bindgroups: HashSet<CornResourceId>,
+    /// Set of bindgroups needing pre frame generation due to unstable resources.
+    unstable_bindgroups: HashSet<CornResourceId>,
     /// Map from buffer id to a list of bindgroups that depend on that buffer
     dependencies: HashMap<CornResourceId, HashSet<CornResourceId>>,
     /// A tracked map of buffer ids owned by an asset id, used by the unload method of render asset to free up stale resources.
@@ -166,13 +172,31 @@ impl CornResourceAllocator{
             self.dependencies.entry(*buffer_id).or_default().insert(id);
         }
         if desc.has_unprepared_buffers() {self.unprepared_buffer_bindgroups.insert(id);}
+        if desc.unstable_bindings {self.unstable_bindgroups.insert(id);}
         self.bindgroups.insert(id, CornBindGroup::Unprepared(desc));
         self.unprepared_bindgroups.insert(id);
+    }
+    /// Allows for mutating the resources attached to a bindgroup
+    pub fn update_bindgroup_resources(&mut self, id: CornResourceId, resources: Vec<(u32, CornBindGroupResource)>) {
+        let Some(bg) = self.bindgroups.remove(&id) else {return;};
+        let desc = match bg {
+            CornBindGroup::Prepared {desc, ..} | CornBindGroup::Unprepared(desc) => desc,
+            _ => panic!("Tried to update Empty bindgroup")
+        };
+        for buffer_id in desc.managed_dependencies(){
+            if let Some(set) = self.dependencies.get_mut(buffer_id){
+                set.remove(&id);
+            }
+        }
+        let CornBindGroupDesc{label, layout, ..} = desc;
+        let desc = CornBindGroupDesc::new(label, layout, resources);
+        self.insert_bindgroup(id, desc);
     }
     /// Destroys an allocated bindgroup from id.
     pub fn deallocate_bindroup(&mut self, id: CornResourceId){
         self.unprepared_buffer_bindgroups.remove(&id);
         self.unprepared_bindgroups.remove(&id);
+        self.unstable_bindgroups.remove(&id);
         let Some(bindgroup) = self.bindgroups.remove(&id) else {return;};
         let Some(desc) = bindgroup.desc() else {return;};
         for buffer_id in desc.managed_dependencies(){
@@ -194,17 +218,20 @@ impl CornResourceAllocator{
     pub fn prepare_bindgroups(
         allocator: ResMut<CornResourceAllocator>,
         device: Res<RenderDevice>,
+        resources: BindGroupAllocationResources,
         mut failed: Local<HashSet<CornResourceId>>
     ){
         let CornResourceAllocator {
             buffers,
             bindgroups, 
             unprepared_bindgroups, 
+            unstable_bindgroups,
             ..
         } = allocator.into_inner();
+        unprepared_bindgroups.extend(unstable_bindgroups.iter().copied());
         for id in unprepared_bindgroups.drain(){
             let Some(bindgroup) = bindgroups.get_mut(&id) else {continue;};
-            if !bindgroup.prepare(buffers, &device) {failed.insert(id);}
+            if !bindgroup.prepare(buffers, &device, &resources) {failed.insert(id);}
         }
         unprepared_bindgroups.extend(failed.drain());
     }
@@ -388,12 +415,16 @@ enum CornBindGroup{
 }
 impl CornBindGroup{
     /// Attempts to prepare this bindgroup, returns true if successful (or already prepared)
-    fn prepare(&mut self, buffers: &HashMap<CornResourceId, CornBuffer>, device: &RenderDevice) -> bool {
-        if let Self::Prepared {..} = self {return true;}
+    fn prepare(
+        &mut self, 
+        buffers: &HashMap<CornResourceId, CornBuffer>, 
+        device: &RenderDevice,
+        resources: &BindGroupAllocationResources
+    ) -> bool {
         let mut success = true;
         *self = match std::mem::take(self){
-            CornBindGroup::Unprepared(desc) => {
-                if let Some(bindgroup) = desc.create_bindgroup_with_buffers(buffers, device) {
+            CornBindGroup::Unprepared(desc) | CornBindGroup::Prepared {desc, ..} => {
+                if let Some(bindgroup) = desc.create_bindgroup_with_buffers(buffers, device, resources) {
                     CornBindGroup::Prepared { bindgroup, desc }
                 } else {
                     success = false;
@@ -401,7 +432,6 @@ impl CornBindGroup{
                 }
             },
             CornBindGroup::Empty => panic!("Tried to prepare Empty bindgroup"),
-            default => default
         };
         success
     }
@@ -423,6 +453,13 @@ impl CornBindGroup{
     }
 }
 
+#[derive(SystemParam)]
+pub struct BindGroupAllocationResources<'w>{
+    corn_mesh_uniforms: Res<'w, CornMeshUniforms>,
+    mesh_allocator: Res<'w, MeshAllocator>,
+    fallback_metadata: Res<'w, MeshMetadataFallbackBuffer>
+}
+
 /// Description of a bindgroup to be created
 #[derive(Clone)]
 pub struct CornBindGroupDesc{
@@ -431,7 +468,8 @@ pub struct CornBindGroupDesc{
     /// List of (binding, resource)
     resources: Vec<(u32, CornBindGroupResource)>,
     managed_dependencies: HashSet<CornResourceId>,
-    unprepared_buffers: HashSet<usize>
+    unprepared_buffers: HashSet<usize>,
+    unstable_bindings: bool,
 }
 impl CornBindGroupDesc{
     /// Creates a new desc
@@ -442,26 +480,33 @@ impl CornBindGroupDesc{
     ) -> Self {
         let mut managed_dependencies = HashSet::default();
         let mut unprepared_buffers = HashSet::default();
+        let mut unstable_bindings = false;
         for (i, (_, res)) in resources.iter().enumerate(){
             match res{
-                CornBindGroupResource::UnpreparedBuffer(_) => unprepared_buffers.insert(i),
-                CornBindGroupResource::ManagedBuffer(id) => managed_dependencies.insert(*id),
-                _ => false
+                CornBindGroupResource::UnpreparedBuffer(_) => {unprepared_buffers.insert(i);},
+                CornBindGroupResource::ManagedBuffer(id) => {managed_dependencies.insert(*id);},
+                CornBindGroupResource::MeshUniformBuffer | CornBindGroupResource::MeshMetadataSlice(_) => {unstable_bindings = true;},
+                _ => {}
             };
         }
-        Self{label, layout, resources, managed_dependencies, unprepared_buffers}
+        Self{label, layout, resources, managed_dependencies, unprepared_buffers, unstable_bindings}
     }
     /// Attempts to create a bindgroup from this descriptor. Resolves stored resources into their binding. 
     /// Returns None if resources have not been initialized yet.
-    pub fn create_bindgroup(&self, allocator: &CornResourceAllocator, device: &RenderDevice) -> Option<BindGroup>{
-        self.create_bindgroup_with_buffers(&allocator.buffers, device)
+    pub fn create_bindgroup(&self, allocator: &CornResourceAllocator, device: &RenderDevice, resources: &BindGroupAllocationResources) -> Option<BindGroup>{
+        self.create_bindgroup_with_buffers(&allocator.buffers, device, resources)
     }
     // Only the buffer map is needed, so preparation can borrow bindgroups separately.
-    fn create_bindgroup_with_buffers(&self, buffers: &HashMap<CornResourceId, CornBuffer>, device: &RenderDevice) -> Option<BindGroup>{
+    fn create_bindgroup_with_buffers(
+        &self, 
+        buffers: &HashMap<CornResourceId, CornBuffer>, 
+        device: &RenderDevice,
+        allocation_resources: &BindGroupAllocationResources,
+    ) -> Option<BindGroup>{
         if !self.unprepared_buffers.is_empty() {return None;}
         let mut resources = Vec::with_capacity(self.resources.len());
         for (binding, resource) in self.resources.iter(){
-            let Some(resource) = resource.get_resource(buffers) else{return None;};
+            let Some(resource) = resource.get_resource(buffers, &allocation_resources) else{return None;};
             resources.push(BindGroupEntry{
                 binding: *binding,
                 resource
@@ -494,15 +539,39 @@ pub enum CornBindGroupResource{
     ManagedBuffer(CornResourceId),
     RawBuffer(Buffer),
     UnpreparedBuffer(CornBufferDesc),
+    /// References an index of the CornMeshUniforms resource
+    MeshUniformBuffer,
+    /// References a slice of the MeshMetadata buffer
+    MeshMetadataSlice(AssetId<Mesh>),
+
     // TODO: More resource types like images and samplers and what not
 }
 impl CornBindGroupResource{
-    fn get_resource<'a>(&'a self, buffers: &'a HashMap<CornResourceId, CornBuffer>) -> Option<BindingResource<'a>>{
+    fn get_resource<'a>(
+        &'a self, 
+        buffers: &'a HashMap<CornResourceId, CornBuffer>,
+        BindGroupAllocationResources { 
+            corn_mesh_uniforms, 
+            mesh_allocator, 
+            fallback_metadata 
+        }: &'a BindGroupAllocationResources
+    ) -> Option<BindingResource<'a>>{
         match self{
             Self::Empty => None,
             Self::UnpreparedBuffer(_) => None, // unprepared buffers are converted into one of the other types in RenderSet::PrepareBuffers
             Self::RawBuffer(buffer) => Some(buffer.as_entire_binding()),
-            Self::ManagedBuffer(id) => buffers.get(id).and_then(CornBuffer::get_buffer).map(|b| b.as_entire_binding())
+            Self::ManagedBuffer(id) => buffers.get(id).and_then(CornBuffer::get_buffer).map(|b| b.as_entire_binding()),
+            Self::MeshUniformBuffer => corn_mesh_uniforms.binding(),
+            Self::MeshMetadataSlice(mesh) => {
+                if mesh_allocator.mesh_slabs(mesh).is_some() {
+                    Some(mesh_allocator.mesh_metadata_slice(mesh)
+                        .map(|slice| slice.buffer)
+                        .unwrap_or(&fallback_metadata.buffer)
+                        .as_entire_binding())
+                } else {
+                    None
+                }
+            }
         }
     }
 }
