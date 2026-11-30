@@ -1,5 +1,5 @@
 use crate::{
-    CornFieldError, uniforms::CornMaterialUniform, shaders::{CornLayout, CornPipelineCache}, util::resource_allocator::*
+    CornFieldError, resource_allocator::{CornBufferHandle, bindgroup::CornBindgroupHandle}, shaders::{CornLayout, CornPipelineCache}, uniforms::CornMaterialUniform, resource_allocator::*
 };
 use bevy::{
     asset::AsAssetId,
@@ -69,9 +69,9 @@ impl CornMaterial {
 #[derive(Debug, Clone)]
 pub struct PreparedCornMaterial {
     pub source: CornMaterial,
-    pub cutoff_buffer: CornResourceId,
-    pub uniform_buffer: CornResourceId,
-    pub bindgroup: CornResourceId,
+    pub cutoff_buffer: CornBufferHandle,
+    pub uniform_buffer: CornBufferHandle,
+    pub bindgroup: CornBindgroupHandle,
     /// LOD cutoffs + 1 for max distance
     pub cutoff_count: usize,
     pub frustum_culling: bool,
@@ -119,26 +119,27 @@ impl RenderAsset for PreparedCornMaterial {
         {
             allocator.update_buffer_data(cutoff_buffer, Box::new(lod_distances));
             allocator.update_buffer_data(uniform_buffer, Box::new([color]));
-            (*cutoff_buffer, *bindgroup, *uniform_buffer)
+            (cutoff_buffer.clone(), bindgroup.clone(), uniform_buffer.clone())
         } else {
-            let cb = allocator.allocate_buffer(CornBufferDesc::Data {
+            let cb = allocator.buffers.allocate_buffer(CornBufferDesc::Data {
                 label: Some("CornMaterial Cutoff Buffer"),
                 data: Box::new(lod_distances),
                 usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             });
-            let ub = allocator.allocate_buffer(CornBufferDesc::Data {
+            let ub = allocator.buffers.allocate_buffer(CornBufferDesc::Data {
                 label: Some("CornMaterial Uniform Buffer"),
                 data: Box::new([color]),
                 usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             });
-            let bg = allocator.allocate_bindgroup(CornBindGroupDesc::new(
+            let bg = allocator.bindgroups.allocate_bindgroup(CornBindGroupDesc::new(
                 Some("CornMaterial BindGroup"),
                 pipelines.layout(CornLayout::DrawMaterial).clone(),
                 vec![(0, CornBindGroupResource::ManagedBuffer(ub))],
             ));
             // Record ownership
-            allocator.add_owned_buffers(id.untyped(), [cb, ub]);
-            allocator.add_owned_bindgroups(id.untyped(), [bg]);
+            let bg = allocator.bindgroups.get_handle(&bg).unwrap();
+            let cb = allocator.buffers.get_handle(&cb).unwrap();
+            let ub = allocator.buffers.get_handle(&ub).unwrap();
             (cb, bg, ub)
         };
 
@@ -153,13 +154,6 @@ impl RenderAsset for PreparedCornMaterial {
             cutoff_count,
             debug_instance_colors,
         })
-    }
-
-    fn unload_asset(
-        id: AssetId<Self::SourceAsset>,
-        (allocator, _): &mut SystemParamItem<Self::Param>,
-    ) {
-        allocator.deallocate_owned_resources(id.untyped());
     }
 }
 

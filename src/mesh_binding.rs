@@ -1,5 +1,5 @@
 use bevy::{pbr::MeshUniform, prelude::*, render::{GpuResourceAppExt, Render, RenderApp, RenderSystems, material_bind_groups::MaterialBindGroupSlot, render_resource::{BindGroup, BufferUsages, GpuArrayBuffer, GpuArrayBufferIndex}, renderer::RenderDevice}};
-use crate::{extract::{ExtractedCornField, InvalidCornField}, shaders::CornPipelineCache, uniforms::DrawFieldUniform, util::resource_allocator::{CornBindGroupDesc, CornBindGroupResource, CornBufferDesc, CornResourceAllocator, CornResourceId}};
+use crate::{extract::{ExtractedCornField, InvalidCornField}, shaders::CornPipelineCache, uniforms::DrawFieldUniform, resource_allocator::{CornBindGroupDesc, CornBindGroupResource, CornBufferDesc, CornResourceAllocator, CornResourceId}};
 
 /// Separate from Bevy PBR's mesh array: an element represents a whole corn field.
 #[derive(Resource, Deref, DerefMut)]
@@ -26,12 +26,12 @@ impl CornMeshEntityBinding{
         mesh: AssetId<Mesh>,
         cache: &CornPipelineCache
     ) -> Self{
-        let index_buffer = allocator.allocate_buffer(CornBufferDesc::Data { 
+        let index_buffer = allocator.buffers.allocate_buffer(CornBufferDesc::Data { 
             label: Some("corn::draw::mesh::index_buffer"), 
             usage: BufferUsages::UNIFORM, 
             data: Box::new([DrawFieldUniform{mesh_index: UVec4::splat(index.index)}])
         });
-        let binding = allocator.allocate_bindgroup(CornBindGroupDesc::new(
+        let binding = allocator.bindgroups.allocate_bindgroup(CornBindGroupDesc::new(
             Some("corn::draw::mesh::bindgroup"), 
             cache.mesh_layout().clone(), 
             vec![
@@ -51,7 +51,7 @@ impl CornMeshEntityBinding{
         self.index = index;
     }
     pub fn update_mesh(&self, allocator: &mut CornResourceAllocator, mesh: AssetId<Mesh>){
-        allocator.update_bindgroup_resources(self.binding, vec![
+        allocator.bindgroups.update_bindgroup_resources(self.binding, vec![
             (0, CornBindGroupResource::MeshUniformBuffer),
             (9, CornBindGroupResource::MeshMetadataSlice(mesh)),
             (10, CornBindGroupResource::ManagedBuffer(self.index_buffer))
@@ -61,7 +61,7 @@ impl CornMeshEntityBinding{
         self.index.dynamic_offset.map(|offset| offset.get())
     }
     pub fn get_binding<'a>(&self, allocator: &'a CornResourceAllocator) -> Option<&'a BindGroup> {
-        allocator.get_bindgroup(self.binding)
+        allocator.bindgroups.get_bindgroup(self.binding)
     }
 }
 

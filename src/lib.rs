@@ -13,7 +13,7 @@ pub mod render;
 pub mod util;
 pub mod shaders;
 pub mod mesh_binding;
-pub mod generation;
+pub mod resource_allocator;
 mod dev;
 
 use bevy::{prelude::*, render::diagnostic::RenderDiagnosticsPlugin};
@@ -34,8 +34,7 @@ impl Plugin for CornRenderingPlugin {
         }
 
         util::validation::install(app);
-        util::resource_allocator::install(app);
-
+        resource_allocator::install(app);
         field::install(app);
         material::install(app);
         pipeline::install(app);

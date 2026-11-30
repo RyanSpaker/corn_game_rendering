@@ -1,9 +1,11 @@
 //! Changed-field extraction and ownership of field inputs and source buffers.
 use crate::{
-    CornFieldError, algorithms::generate::{FieldBase, PathCarver, ShapeCarver, generate_instances}, asset::{CornAsset, CornModel}, field::{CornField, FieldSpacing, LoadedFieldDescView}, material::{CornMaterial, CornMaterialHandle}, pipeline::{CornDrawMode, CornGenerator, CornPipelineConfig, GenerationBackend}, render::{CornDrawInvocation, CornRenderContext, CornRenderDecider}, shaders::{CornLayout, CornPipelineCache}, uniforms::{CornData, GenerationUniform}, util::{
-        resource_allocator::*,
-        validation::{Requirement, SystemFeatures},
-    },
+    CornFieldError, algorithms::generate::{FieldBase, PathCarver, ShapeCarver, generate_instances}, 
+    asset::{CornAsset, CornModel}, field::{CornField, FieldSpacing, LoadedFieldDescView}, 
+    material::{CornMaterial, CornMaterialHandle}, pipeline::{CornDrawMode, CornGenerator, CornPipelineConfig, GenerationBackend}, 
+    render::{CornDrawInvocation, CornRenderContext, CornRenderDecider}, 
+    shaders::{CornLayout, CornPipelineCache}, uniforms::{CornData, GenerationUniform}, 
+    util::validation::{Requirement, SystemFeatures}, resource_allocator::*,
 };
 use bevy::{
     asset::AssetEventSystems, ecs::{entity::EntityHashSet, lifecycle::HookContext, query::ROQueryItem, system::{SystemParamItem, lifetimeless::{Read, SRes}}, world::DeferredWorld}, pbr::{MeshTransforms, MeshUniform}, prelude::*, render::{
@@ -201,7 +203,7 @@ fn release_gpu_generation(mut world: DeferredWorld, context: HookContext) {
     let generation = world.get::<GpuCornGeneration>(context.entity).unwrap();
     let (uniform, bindgroup) = (generation.uniform, generation.bindgroup);
     let mut allocator = world.resource_mut::<CornResourceAllocator>();
-    allocator.deallocate_bindroup(bindgroup);
+    allocator.bindgroups.deallocate_bindroup(bindgroup);
     allocator.deallocate_buffer(&uniform);
 }
 

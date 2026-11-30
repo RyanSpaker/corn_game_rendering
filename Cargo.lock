@@ -2539,6 +2539,7 @@ dependencies = [
  "bevy",
  "bevy-inspector-egui",
  "bytemuck",
+ "crossbeam-channel",
  "naga 29.0.4",
  "thiserror 2.0.21",
  "wesl 0.3.2",

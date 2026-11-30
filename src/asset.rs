@@ -31,7 +31,7 @@ use crate::algorithms::{
 };
 use crate::util::asset_query::AssetOf;
 use crate::field::CornField;
-use crate::util::resource_allocator::{CornBufferDesc, CornResourceAllocator, CornResourceId};
+use crate::resource_allocator::{CornBufferDesc, CornBufferHandle, CornResourceAllocator, CornResourceId};
 
 /// Adds all corn asset loading and processing functionality
 #[derive(Debug, Default, Clone)]
@@ -279,7 +279,7 @@ impl From<BevyError> for CornAssetLoadError {
 pub struct PreparedCornAsset {
     pub mesh: AssetId<Mesh>,
     pub lod_info: Vec<CornLOD>,
-    pub indirect_buffer: CornResourceId,
+    pub indirect_buffer: CornBufferHandle,
 }
 impl RenderAsset for PreparedCornAsset {
     type SourceAsset = CornAsset;
@@ -304,15 +304,14 @@ impl RenderAsset for PreparedCornAsset {
         // Don't reallocate if not needed
         let indirect_buffer = if let Some(asset) = previous_asset {
             allocator.update_buffer_data(&asset.indirect_buffer, Box::new(data));
-            asset.indirect_buffer
+            asset.indirect_buffer.clone()
         } else {
-            let buffer = allocator.allocate_buffer(CornBufferDesc::Data { 
+            let buffer = allocator.buffers.allocate_buffer(CornBufferDesc::Data { 
                 label: Some("Corn Asset Indirect Buffer"), 
                 data: Box::new(data),
                 usage: BufferUsages::COPY_SRC | BufferUsages::COPY_DST
             });
-            allocator.add_owned_buffers(asset_id.untyped(), [buffer]);
-            buffer
+            allocator.buffers.get_handle(&buffer).unwrap()
         };
 
         Ok(Self {
@@ -323,13 +322,6 @@ impl RenderAsset for PreparedCornAsset {
     }
     fn byte_len(source_asset: &CornAsset) -> Option<usize> {
         Some(source_asset.lod_info.len() * 20)
-    }
-
-    fn unload_asset(
-        id: AssetId<Self::SourceAsset>,
-        allocator: &mut SystemParamItem<Self::Param>,
-    ) {
-        allocator.deallocate_owned_resources(id.untyped());
     }
 }
 
