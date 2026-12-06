@@ -18,7 +18,6 @@ It should simplify the inherent complications arrising from these resources, all
 Call resource operations on `CornResourceAllocator`, for example `reserve_buffer`,
 `allocate_buffer`, `get_buffer_handle`, `allocate_bindgroup`, and `get_instances`.
 Its collections are private so mutations consistently update dependency tracking.
-`CornBufferDesc` remains accepted as an adapter for older callers.
 
 `CornBuffer::from_data(data, element_size)` derives the element count from the byte
 length; partial elements and zero element sizes are rejected.

@@ -42,7 +42,7 @@ impl Plugin for CornRenderingPlugin {
         pipeline::install(app);
         generation::install(app);
         compaction::install(app);
-        // extract::install(app);
+        extract::install(app);
         diagnostics::install(app);
         render::install(app);
         shaders::install(app);

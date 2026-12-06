@@ -43,8 +43,9 @@ impl GpuGeneration{
         ));
         let _ub = allocator.get_buffer_handle(&uniform_buffer).unwrap();
         let bindgroup = allocator.get_bindgroup_handle(&bindgroup).unwrap();
-        let dispatch_x = instance_count.min(dispatch_limit);
-        let dispatch_y = instance_count.div_ceil(dispatch_x);
+        let groups = instance_count.div_ceil(128).max(1);
+        let dispatch_x = groups.min(dispatch_limit);
+        let dispatch_y = groups.div_ceil(dispatch_x);
 
         Self{_ub, is_hexagonal, bindgroup, is_finished: false, pipeline: None, dispatch_grid: (dispatch_x, dispatch_y)}
     }

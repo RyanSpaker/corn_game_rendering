@@ -48,7 +48,7 @@ const CHUNK_SIZE: u32 = 256;
 pub struct CornMainCamera;
 
 #[derive(Resource, Default)]
-struct MainCompactionCamera(Option<(Vec3, [Vec4; 6])>);
+pub(crate) struct MainCompactionCamera(pub(crate) Option<(Vec3, [Vec4; 6])>);
 
 fn select_main_camera(
     views: Query<(
@@ -71,7 +71,7 @@ fn select_main_camera(
         });
 }
 
-fn field_view(field: &ExtractedCornField, camera: &(Vec3, [Vec4; 6])) -> CompactionView {
+pub(crate) fn field_view(field: &ExtractedCornField, camera: &(Vec3, [Vec4; 6])) -> CompactionView {
     CompactionView {
         world_from_field: Mat4::from(field.mesh_transforms.world_from_local),
         camera: camera.0,
@@ -295,9 +295,7 @@ impl GpuCompaction {
         mut fields: Query<(Entity, &ExtractedCornField, &mut Self), Without<InvalidCornField>>,
         main: Res<MainCompactionCamera>,
         meshes: Res<MeshAllocator>,
-        device: Res<RenderDevice>,
         mut allocator: ResMut<CornResourceAllocator>,
-        mut commands: Commands,
     ) {
         for (entity, field, mut compaction) in &mut fields {
             compaction.ready = false;
@@ -309,19 +307,8 @@ impl GpuCompaction {
                 continue;
             };
             let Ok(count) = u32::try_from(count) else {
-                commands
-                    .entity(entity)
-                    .insert(InvalidCornField(CornFieldError::CountOverflow))
-                    .remove::<Self>();
                 continue;
             };
-            if check_capacity(count, compaction.lod_count, &device.limits()).is_err() {
-                commands
-                    .entity(entity)
-                    .insert(InvalidCornField(CornFieldError::BufferLimit))
-                    .remove::<Self>();
-                continue;
-            }
             let (Some(index), Some(vertex)) = (
                 meshes.mesh_index_slice(&field.mesh),
                 meshes.mesh_vertex_slice(&field.mesh),
@@ -552,15 +539,23 @@ impl CpuCompaction {
             return;
         };
         for (entity, field, mut compaction) in &mut fields {
-            let Some(instances) = allocator
+            let instances = allocator
                 .get_instances(entity)
                 .and_then(CornInstanceData::cpu_data)
-            else {
+                .cloned()
+                .or_else(|| {
+                    matches!(
+                        allocator.get_instances(entity),
+                        Some(CornInstanceData::Readback(..))
+                    )
+                    .then(|| compaction.source.clone())
+                });
+            let Some(instances) = instances else {
                 compaction.task = None;
                 compaction.ready = false;
                 continue;
             };
-            if !Arc::ptr_eq(instances, &compaction.source) {
+            if !Arc::ptr_eq(&instances, &compaction.source) {
                 // Replacing source data cancels obsolete work, including same-length edits.
                 compaction.task = None;
                 compaction.source = instances.clone();
@@ -623,7 +618,7 @@ fn dispatch_grid(groups: u32, limit: u32) -> (u32, u32) {
     (x, groups.div_ceil(x))
 }
 
-fn check_capacity(
+pub(crate) fn check_capacity(
     count: u32,
     lods: u32,
     limits: &bevy::render::settings::WgpuLimits,
@@ -679,6 +674,3 @@ pub fn install(app: &mut App) {
                 .after(GpuGeneration::generate_prepass),
         );
 }
-
-#[cfg(test)]
-mod tests;

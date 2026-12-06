@@ -127,7 +127,7 @@ fn specialize_corn_draws(
                 cache.contains_key(visible_entity)
             }) {continue;}
 
-            let (material, mesh) = match field_data.get_field(visible_entity.id()){
+            let (material, mesh) = match field_data.get_field(*render_entity){
                 Ok(data) => data,
                 Err(pending) => {
                     if pending {view_pending_queue.current_frame.insert((*render_entity, *visible_entity));}
@@ -178,7 +178,7 @@ fn specialize_corn_draws(
 
 /// For each view, iterates over all the fields visible from that view and adds
 /// them to [`Opaque3d`]'s [`ViewBinnedRenderPhases`].
-pub fn queue_corn_draws(
+fn queue_corn_draws(
     mesh_allocator: Res<MeshAllocator>,
     mut opaque_render_phases: ResMut<ViewBinnedRenderPhases<Opaque3d>>,
     mut pending_corn_queues: ResMut<PendingCornQueues>,
@@ -200,7 +200,7 @@ pub fn queue_corn_draws(
         let Some(view_corn_pipelines) = specialized_corn_pipelines.get(&view.retained_view_entity)
             else {continue;};
 
-        let Some(render_visible_mesh_entities) = visible_entities.get::<Mesh3d>() 
+        let Some(render_visible_mesh_entities) = visible_entities.get::<CornField>()
             else {continue;};
 
         // First, remove meshes that need to be respecialized, and those that were removed, from the bins.
@@ -223,7 +223,7 @@ pub fn queue_corn_draws(
             let Some(pipeline_id) = view_corn_pipelines.get(visible_entity).copied()
                 else {continue;};
             
-            let Ok((field, invalid)) = fields.get(visible_entity.id())
+            let Ok((field, invalid)) = fields.get(*render_entity)
                 else {error!("Failed to find ExtractedCornField on changed field"); continue;};
             if invalid {continue;}
             let (model, mesh) = (field.model, field.mesh);

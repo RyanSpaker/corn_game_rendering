@@ -2,7 +2,8 @@
 use std::f32::consts::TAU;
 
 use crate::{
-    algorithms::{ASYNC_CPU_CHUNK, hash, random}, field::{FieldShape, FieldSpacing, LoadedFieldDescView}, uniforms::CornData,
+    algorithms::{ASYNC_CPU_CHUNK, hash, random}, 
+    field::{FieldShape, FieldSpacing, LoadedFieldDescView}, uniforms::CornData,
 };
 use bevy::{color::color_difference::EuclideanDistance, prelude::*, tasks::futures_lite::future::yield_now};
 

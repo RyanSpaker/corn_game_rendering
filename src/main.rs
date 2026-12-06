@@ -28,6 +28,7 @@ fn setup(
     mut corn_mats: ResMut<Assets<CornMaterial>>,
 ) {
     commands.spawn((
+        CornMainCamera,
         Camera3d::default(),
         Transform::from_xyz(-5.0, 5.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
         FreeCamera::default(),

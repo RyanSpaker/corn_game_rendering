@@ -1,7 +1,6 @@
-use super::*;
+use corn_game_rendering::{compaction::CornMainCamera, *};
 use bevy::{
-    ecs::system::RunSystemOnce,
-    render::{sync_world::MainEntity, view::RetainedViewEntity},
+    core_pipeline::Core3d, ecs::system::RunSystemOnce, prelude::*, render::{camera::ExtractedCamera, sync_world::MainEntity, view::{ExtractedView, RetainedViewEntity}},
 };
 
 fn camera(world: &mut World, order: isize, position: Vec3, clip: Option<Mat4>) -> Entity {

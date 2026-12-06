@@ -2,6 +2,9 @@ pub mod bounds;
 pub mod compact;
 pub mod generate;
 
+#[cfg(test)]
+mod tests;
+
 /// Maximum work between cooperative suspension points.
 pub(crate) const ASYNC_CPU_CHUNK: usize = 2048;
 
