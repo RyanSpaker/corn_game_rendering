@@ -93,7 +93,7 @@ impl RenderAsset for PreparedCornMaterial {
 
     fn prepare_asset(
         source_asset: Self::SourceAsset,
-        id: AssetId<Self::SourceAsset>,
+        _: AssetId<Self::SourceAsset>,
         (allocator, pipelines): &mut SystemParamItem<Self::Param>,
         previous_asset: Option<&Self>,
     ) -> Result<Self, PrepareAssetError<Self::SourceAsset>> {
@@ -121,25 +121,25 @@ impl RenderAsset for PreparedCornMaterial {
             allocator.update_buffer_data(uniform_buffer, Box::new([color]));
             (cutoff_buffer.clone(), bindgroup.clone(), uniform_buffer.clone())
         } else {
-            let cb = allocator.buffers.allocate_buffer(CornBufferDesc::Data {
+            let cb = allocator.allocate_buffer(CornBuffer {
                 label: Some("CornMaterial Cutoff Buffer"),
-                data: Box::new(lod_distances),
                 usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                ..CornBuffer::from_data(Box::new(lod_distances), size_of::<f32>() as u64)
             });
-            let ub = allocator.buffers.allocate_buffer(CornBufferDesc::Data {
+            let ub = allocator.allocate_buffer(CornBuffer {
                 label: Some("CornMaterial Uniform Buffer"),
-                data: Box::new([color]),
                 usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+                ..CornBuffer::from_data(Box::new([color]), size_of::<CornMaterialUniform>() as u64)
             });
-            let bg = allocator.bindgroups.allocate_bindgroup(CornBindGroupDesc::new(
+            let bg = allocator.allocate_bindgroup(CornBindGroupDesc::new(
                 Some("CornMaterial BindGroup"),
                 pipelines.layout(CornLayout::DrawMaterial).clone(),
                 vec![(0, CornBindGroupResource::ManagedBuffer(ub))],
             ));
             // Record ownership
-            let bg = allocator.bindgroups.get_handle(&bg).unwrap();
-            let cb = allocator.buffers.get_handle(&cb).unwrap();
-            let ub = allocator.buffers.get_handle(&ub).unwrap();
+            let bg = allocator.get_bindgroup_handle(&bg).unwrap();
+            let cb = allocator.get_buffer_handle(&cb).unwrap();
+            let ub = allocator.get_buffer_handle(&ub).unwrap();
             (cb, bg, ub)
         };
 

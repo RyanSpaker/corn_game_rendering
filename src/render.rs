@@ -302,7 +302,7 @@ impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetCornMaterialBindGroup
             else {return RenderCommandResult::Skip;};
         let Some(material) = materials.into_inner().get(field.material) 
             else {return RenderCommandResult::Skip;};
-        let Some(bg) = allocator.into_inner().bindgroups.get_bindgroup(*material.bindgroup) 
+        let Some(bg) = allocator.into_inner().get_bindgroup(*material.bindgroup)
             else {return RenderCommandResult::Skip;};
         pass.set_bind_group(I, bg, &[]);
         RenderCommandResult::Success

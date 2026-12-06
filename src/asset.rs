@@ -31,7 +31,7 @@ use crate::algorithms::{
 };
 use crate::util::asset_query::AssetOf;
 use crate::field::CornField;
-use crate::resource_allocator::{CornBufferDesc, CornBufferHandle, CornResourceAllocator, CornResourceId};
+use crate::resource_allocator::{CornBuffer, CornBufferHandle, CornResourceAllocator};
 
 /// Adds all corn asset loading and processing functionality
 #[derive(Debug, Default, Clone)]
@@ -306,12 +306,12 @@ impl RenderAsset for PreparedCornAsset {
             allocator.update_buffer_data(&asset.indirect_buffer, Box::new(data));
             asset.indirect_buffer.clone()
         } else {
-            let buffer = allocator.buffers.allocate_buffer(CornBufferDesc::Data { 
-                label: Some("Corn Asset Indirect Buffer"), 
-                data: Box::new(data),
-                usage: BufferUsages::COPY_SRC | BufferUsages::COPY_DST
+            let buffer = allocator.allocate_buffer(CornBuffer {
+                label: Some("Corn Asset Indirect Buffer"),
+                usage: BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+                ..CornBuffer::from_data(Box::new(data), size_of::<u32>() as u64)
             });
-            allocator.buffers.get_handle(&buffer).unwrap()
+            allocator.get_buffer_handle(&buffer).unwrap()
         };
 
         Ok(Self {

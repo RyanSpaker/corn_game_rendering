@@ -44,42 +44,42 @@ pub struct CornGenerationConfig{
     
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ResolvedCornConfig {
-    generation: GenerationMethod
-}
-fn resolve(field: &CornField, config: &CornPipelineConfig, features: &SystemFeatures) -> ResolvedCornConfig {
+// #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// pub struct ResolvedCornConfig {
+//     generation: GenerationMethod
+// }
+// fn resolve(field: &CornField, config: &CornPipelineConfig, features: &SystemFeatures) -> ResolvedCornConfig {
     
-    let gpu_generation = features.gpu_generation
-        && !matches!(
-            config.generation_backend,
-            GenerationBackend::CpuBlocking | GenerationBackend::CpuAsync
-        );
-    let gpu_compaction = features.gpu_compaction
-        && features
-            .is_supported([Requirement::IndirectDraw, Requirement::CustomFirstInstance].iter())
-        && !matches!(config.draw_mode, CornDrawMode::Cpu { .. });
-    let async_compaction = match config.draw_mode {
-        CornDrawMode::Cpu { block } => !block,
-        _ => !gpu_compaction,
-    };
-    ResolvedCornConfig {
-        gpu_generation,
-        async_generation: config.generation_backend == GenerationBackend::CpuAsync,
-        gpu_compaction,
-        async_compaction,
-        draw_mode: if gpu_compaction {
-            CornDrawMode::Gpu {
-                multi_draw: features.is_supported([Requirement::MultiDraw].iter())
-                    && !matches!(config.draw_mode, CornDrawMode::Gpu { multi_draw: false }),
-            }
-        } else {
-            CornDrawMode::Cpu {
-                block: !async_compaction,
-            }
-        },
-    }
-}
+//     let gpu_generation = features.gpu_generation
+//         && !matches!(
+//             config.generation_backend,
+//             GenerationBackend::CpuBlocking | GenerationBackend::CpuAsync
+//         );
+//     let gpu_compaction = features.gpu_compaction
+//         && features
+//             .is_supported([Requirement::IndirectDraw, Requirement::CustomFirstInstance].iter())
+//         && !matches!(config.draw_mode, CornDrawMode::Cpu { .. });
+//     let async_compaction = match config.draw_mode {
+//         CornDrawMode::Cpu { block } => !block,
+//         _ => !gpu_compaction,
+//     };
+//     ResolvedCornConfig {
+//         gpu_generation,
+//         async_generation: config.generation_backend == GenerationBackend::CpuAsync,
+//         gpu_compaction,
+//         async_compaction,
+//         draw_mode: if gpu_compaction {
+//             CornDrawMode::Gpu {
+//                 multi_draw: features.is_supported([Requirement::MultiDraw].iter())
+//                     && !matches!(config.draw_mode, CornDrawMode::Gpu { multi_draw: false }),
+//             }
+//         } else {
+//             CornDrawMode::Cpu {
+//                 block: !async_compaction,
+//             }
+//         },
+//     }
+// }
 
 /// Only draw metadata survives extraction. Descriptions and manual input stay in
 /// the main world; task snapshots and deferred uploads own their temporary data.
@@ -89,7 +89,7 @@ pub struct ExtractedCornField {
     pub model: AssetId<CornAsset>,
     pub mesh: AssetId<Mesh>,
     pub material: AssetId<CornMaterial>,
-    pub resolved: ResolvedCornConfig,
+    // pub resolved: ResolvedCornConfig,
     pub mesh_transforms: MeshTransforms,
     pub radius: f32,
     /// Changes to material/model data must also invalidate CPU compaction caches.
@@ -203,7 +203,7 @@ fn release_gpu_generation(mut world: DeferredWorld, context: HookContext) {
     let generation = world.get::<GpuCornGeneration>(context.entity).unwrap();
     let (uniform, bindgroup) = (generation.uniform, generation.bindgroup);
     let mut allocator = world.resource_mut::<CornResourceAllocator>();
-    allocator.bindgroups.deallocate_bindroup(bindgroup);
+    allocator.deallocate_bindgroup(bindgroup);
     allocator.deallocate_buffer(&uniform);
 }
 
@@ -263,486 +263,486 @@ fn source_size(count: u32, storage: bool, device: &RenderDevice) -> Result<u64, 
     Ok(size)
 }
 
-/// Transfer ownership to the allocator, sharing only when CPU compaction needs
-/// the same instances. Empty results keep the minimum-sized allocation.
-pub(crate) fn upload_instances(
-    entity: Entity,
-    stored: &mut StoredCornField,
-    resolved: ResolvedCornConfig,
-    data: Vec<CornData>,
-    commands: &mut Commands,
-    allocator: &mut CornResourceAllocator,
-) {
-    if !resolved.gpu_generation {
-        if stored.count != data.len() as u32 {
-            stored.count = data.len() as u32;
-            stored.revision += 1;
-        }
-        stored.generated = true;
-    }
-    if !resolved.gpu_compaction {
-        let data = Arc::new(data);
-        if !resolved.gpu_generation && !data.is_empty() {
-            allocator.update_buffer_data(
-                &stored.source,
-                Box::new(SharedBufferData(Arc::clone(&data))),
-            );
-        }
-        commands.entity(entity).insert(CpuCornInstances(data));
-    } else if !data.is_empty() {
-        allocator.update_buffer_data(&stored.source, Box::new(data));
-    }
-}
+// /// Transfer ownership to the allocator, sharing only when CPU compaction needs
+// /// the same instances. Empty results keep the minimum-sized allocation.
+// pub(crate) fn upload_instances(
+//     entity: Entity,
+//     stored: &mut StoredCornField,
+//     resolved: ResolvedCornConfig,
+//     data: Vec<CornData>,
+//     commands: &mut Commands,
+//     allocator: &mut CornResourceAllocator,
+// ) {
+//     if !resolved.gpu_generation {
+//         if stored.count != data.len() as u32 {
+//             stored.count = data.len() as u32;
+//             stored.revision += 1;
+//         }
+//         stored.generated = true;
+//     }
+//     if !resolved.gpu_compaction {
+//         let data = Arc::new(data);
+//         if !resolved.gpu_generation && !data.is_empty() {
+//             allocator.update_buffer_data(
+//                 &stored.source,
+//                 Box::new(SharedBufferData(Arc::clone(&data))),
+//             );
+//         }
+//         commands.entity(entity).insert(CpuCornInstances(data));
+//     } else if !data.is_empty() {
+//         allocator.update_buffer_data(&stored.source, Box::new(data));
+//     }
+// }
 
-fn start_cpu_generation(
-    entity: Entity,
-    view: LoadedFieldDescView<'_>,
-    stored: &mut StoredCornField,
-    resolved: ResolvedCornConfig,
-    commands: &mut Commands,
-    allocator: &mut CornResourceAllocator,
-) {
-    if resolved.async_generation {
-        let snapshot = view.to_owned();
-        commands
-            .entity(entity)
-            .insert(CornGenerationTask(AsyncComputeTaskPool::get().spawn(
-                async move { generate_instances(snapshot.as_view()).await },
-            )));
-    } else {
-        let data = block_on(generate_instances(view));
-        upload_instances(entity, stored, resolved, data, commands, allocator);
-    }
-}
+// fn start_cpu_generation(
+//     entity: Entity,
+//     view: LoadedFieldDescView<'_>,
+//     stored: &mut StoredCornField,
+//     resolved: ResolvedCornConfig,
+//     commands: &mut Commands,
+//     allocator: &mut CornResourceAllocator,
+// ) {
+//     if resolved.async_generation {
+//         let snapshot = view.to_owned();
+//         commands
+//             .entity(entity)
+//             .insert(CornGenerationTask(AsyncComputeTaskPool::get().spawn(
+//                 async move { generate_instances(snapshot.as_view()).await },
+//             )));
+//     } else {
+//         let data = block_on(generate_instances(view));
+//         upload_instances(entity, stored, resolved, data, commands, allocator);
+//     }
+// }
 
-fn extract_fields(
-    mut commands: Commands,
-    fields: Extract<
-        Query<(
-            RenderEntity,
-            Ref<CornField>,
-            Ref<CornPipelineConfig>,
-            &CornMaterialHandle,
-            &CornModel,
-            &GlobalTransform,
-        )>,
-    >,
-    changes: Extract<Res<CornFieldChanges>>,
-    images: Extract<Res<Assets<Image>>>,
-    models: Extract<Res<Assets<CornAsset>>>,
-    previous: Query<(
-        &ExtractedCornField,
-        Has<StoredCornField>,
-        Has<PendingCornField>,
-    )>,
-    pending: Query<&MainEntity, With<PendingCornField>>,
-    features: Res<SystemFeatures>,
-    device: Res<RenderDevice>,
-    cache: Res<CornPipelineCache>,
-    mut allocator: ResMut<CornResourceAllocator>,
-    mut dirty: ResMut<DirtySpecializations>,
-    mut revision: Local<u64>,
-) {
-    let mut changed = changes.changed.clone();
-    changed.extend(pending.iter().map(|entity| entity.id()));
-    for main in changed {
-        let Ok((render, field, config, material, model, transform)) = fields.get(main) else {
-            continue;
-        };
-        let entity = render;
-        let old = previous.get(entity).ok();
-        let rebuild_source = old.is_none()
-            || old.is_some_and(|(_, stored, pending)| !stored || pending)
-            || field.is_changed()
-            || config.is_changed();
-        let mut resolved = resolve(&config, &features);
-        if matches!(*field, CornField::Manual(_)) {
-            resolved.gpu_generation = false;
-        }
-        // Resolve borrowed inputs before creating a task or a shader uniform.
-        let loaded = match &*field {
-            CornField::Generated(desc) if rebuild_source => desc.as_loaded_view(&images),
-            _ => None,
-        };
-        if let Some(view) = &loaded {
-            resolved.gpu_generation &= view.field.is_valid().is_ok() && gpu_generation_supported(view);
-        } else if !rebuild_source {
-            // This also preserves a description-specific GPU fallback.
-            resolved = old.unwrap().0.resolved;
-        }
-        *revision += 1;
-        commands
-            .entity(entity)
-            .insert(ExtractedCornField {
-                model: model.0.id(),
-                material: material.0.id(),
-                resolved,
-                world_from_field: transform.to_matrix(),
-                radius: models
-                    .get(model.0.id())
-                    .map_or(0., CornAsset::sphere_radius),
-                revision: if changes.settings_changed.contains(&main) {
-                    *revision
-                } else {
-                    old.map_or(*revision, |(field, _, _)| field.revision)
-                },
-            })
-            .remove::<InvalidCornField>();
-        dirty.changed_renderables.insert(MainEntity::from(main));
-        if !rebuild_source {
-            continue;
-        }
-        // Replacement cancels obsolete tasks and releases old source resources.
-        commands.entity(entity).remove::<(
-            StoredCornField,
-            CpuCornInstances,
-            CornGenerationTask,
-            GpuCornGeneration,
-            ProceduralCornField,
-            PendingCornField,
-        )>();
-        if matches!(*field, CornField::Generated(_)) && loaded.is_none() {
-            commands.entity(entity).insert(PendingCornField);
-            continue;
-        }
-        if config.generator == CornGenerator::ProceduralVertex {
-            commands.entity(entity).insert(InvalidCornField(
-                CornFieldError::UnsupportedVertexGeneration,
-            ));
-            continue;
-        }
-        let count = match &*field {
-            CornField::Manual(data) => {
-                u32::try_from(data.len()).map_err(|_| CornFieldError::CountOverflow)
-            }
-            CornField::Generated(_) => loaded.as_ref().unwrap().approx_instances(),
-        };
-        let count = match count {
-            Ok(count) => count,
-            Err(error) => {
-                commands.entity(entity).insert(InvalidCornField(error));
-                continue;
-            }
-        };
-        let storage = resolved.gpu_generation || resolved.gpu_compaction;
-        let size = match source_size(count, storage, &device) {
-            Ok(size) => size,
-            Err(error) => {
-                commands.entity(entity).insert(InvalidCornField(error));
-                continue;
-            }
-        };
-        let usage = BufferUsages::VERTEX
-            | if storage {
-                BufferUsages::STORAGE
-            } else {
-                BufferUsages::empty()
-            };
-        let mut stored = StoredCornField {
-            source: blank_buffer(&mut allocator, "corn instances", size, usage),
-            count,
-            generated: count == 0,
-            revision: 0,
-            draw_uniform: blank_buffer(
-                &mut allocator,
-                "corn field draw",
-                16,
-                BufferUsages::UNIFORM,
-            ),
-            draw_bindgroup: None,
-            mesh_index: None,
-        };
-        match &*field {
-            CornField::Manual(data) => upload_instances(
-                entity,
-                &mut stored,
-                resolved,
-                data.clone(),
-                &mut commands,
-                &mut allocator,
-            ),
-            CornField::Generated(_) => {
-                let view = loaded.unwrap();
-                if resolved.gpu_generation && count > 0 {
-                    let uniform = data_buffer(
-                        &mut allocator,
-                        "corn generation",
-                        Box::new([GenerationUniform::new(view.field, &images).unwrap()]),
-                        BufferUsages::UNIFORM,
-                    );
-                    let bindgroup = bindgroup(
-                        &mut allocator,
-                        "corn generate",
-                        cache.layout(CornLayout::Generate),
-                        &[uniform, stored.source],
-                    );
-                    commands.entity(entity).insert(GpuCornGeneration {
-                        uniform,
-                        bindgroup,
-                        hexagonal: matches!(view.field.spacing, FieldSpacing::Hex(_)),
-                    });
-                }
-                if !resolved.gpu_generation || !resolved.gpu_compaction {
-                    start_cpu_generation(
-                        entity,
-                        view,
-                        &mut stored,
-                        resolved,
-                        &mut commands,
-                        &mut allocator,
-                    );
-                }
-                if config.generator == CornGenerator::ProceduralPrepass {
-                    commands.entity(entity).insert(ProceduralCornField);
-                }
-            }
-        }
-        commands.entity(entity).insert(stored);
-    }
-}
+// fn extract_fields(
+//     mut commands: Commands,
+//     fields: Extract<
+//         Query<(
+//             RenderEntity,
+//             Ref<CornField>,
+//             Ref<CornPipelineConfig>,
+//             &CornMaterialHandle,
+//             &CornModel,
+//             &GlobalTransform,
+//         )>,
+//     >,
+//     changes: Extract<Res<CornFieldChanges>>,
+//     images: Extract<Res<Assets<Image>>>,
+//     models: Extract<Res<Assets<CornAsset>>>,
+//     previous: Query<(
+//         &ExtractedCornField,
+//         Has<StoredCornField>,
+//         Has<PendingCornField>,
+//     )>,
+//     pending: Query<&MainEntity, With<PendingCornField>>,
+//     features: Res<SystemFeatures>,
+//     device: Res<RenderDevice>,
+//     cache: Res<CornPipelineCache>,
+//     mut allocator: ResMut<CornResourceAllocator>,
+//     mut dirty: ResMut<DirtySpecializations>,
+//     mut revision: Local<u64>,
+// ) {
+//     let mut changed = changes.changed.clone();
+//     changed.extend(pending.iter().map(|entity| entity.id()));
+//     for main in changed {
+//         let Ok((render, field, config, material, model, transform)) = fields.get(main) else {
+//             continue;
+//         };
+//         let entity = render;
+//         let old = previous.get(entity).ok();
+//         let rebuild_source = old.is_none()
+//             || old.is_some_and(|(_, stored, pending)| !stored || pending)
+//             || field.is_changed()
+//             || config.is_changed();
+//         let mut resolved = resolve(&config, &features);
+//         if matches!(*field, CornField::Manual(_)) {
+//             resolved.gpu_generation = false;
+//         }
+//         // Resolve borrowed inputs before creating a task or a shader uniform.
+//         let loaded = match &*field {
+//             CornField::Generated(desc) if rebuild_source => desc.as_loaded_view(&images),
+//             _ => None,
+//         };
+//         if let Some(view) = &loaded {
+//             resolved.gpu_generation &= view.field.is_valid().is_ok() && gpu_generation_supported(view);
+//         } else if !rebuild_source {
+//             // This also preserves a description-specific GPU fallback.
+//             resolved = old.unwrap().0.resolved;
+//         }
+//         *revision += 1;
+//         commands
+//             .entity(entity)
+//             .insert(ExtractedCornField {
+//                 model: model.0.id(),
+//                 material: material.0.id(),
+//                 resolved,
+//                 world_from_field: transform.to_matrix(),
+//                 radius: models
+//                     .get(model.0.id())
+//                     .map_or(0., CornAsset::sphere_radius),
+//                 revision: if changes.settings_changed.contains(&main) {
+//                     *revision
+//                 } else {
+//                     old.map_or(*revision, |(field, _, _)| field.revision)
+//                 },
+//             })
+//             .remove::<InvalidCornField>();
+//         dirty.changed_renderables.insert(MainEntity::from(main));
+//         if !rebuild_source {
+//             continue;
+//         }
+//         // Replacement cancels obsolete tasks and releases old source resources.
+//         commands.entity(entity).remove::<(
+//             StoredCornField,
+//             CpuCornInstances,
+//             CornGenerationTask,
+//             GpuCornGeneration,
+//             ProceduralCornField,
+//             PendingCornField,
+//         )>();
+//         if matches!(*field, CornField::Generated(_)) && loaded.is_none() {
+//             commands.entity(entity).insert(PendingCornField);
+//             continue;
+//         }
+//         if config.generator == CornGenerator::ProceduralVertex {
+//             commands.entity(entity).insert(InvalidCornField(
+//                 CornFieldError::UnsupportedVertexGeneration,
+//             ));
+//             continue;
+//         }
+//         let count = match &*field {
+//             CornField::Manual(data) => {
+//                 u32::try_from(data.len()).map_err(|_| CornFieldError::CountOverflow)
+//             }
+//             CornField::Generated(_) => loaded.as_ref().unwrap().approx_instances(),
+//         };
+//         let count = match count {
+//             Ok(count) => count,
+//             Err(error) => {
+//                 commands.entity(entity).insert(InvalidCornField(error));
+//                 continue;
+//             }
+//         };
+//         let storage = resolved.gpu_generation || resolved.gpu_compaction;
+//         let size = match source_size(count, storage, &device) {
+//             Ok(size) => size,
+//             Err(error) => {
+//                 commands.entity(entity).insert(InvalidCornField(error));
+//                 continue;
+//             }
+//         };
+//         let usage = BufferUsages::VERTEX
+//             | if storage {
+//                 BufferUsages::STORAGE
+//             } else {
+//                 BufferUsages::empty()
+//             };
+//         let mut stored = StoredCornField {
+//             source: blank_buffer(&mut allocator, "corn instances", size, usage),
+//             count,
+//             generated: count == 0,
+//             revision: 0,
+//             draw_uniform: blank_buffer(
+//                 &mut allocator,
+//                 "corn field draw",
+//                 16,
+//                 BufferUsages::UNIFORM,
+//             ),
+//             draw_bindgroup: None,
+//             mesh_index: None,
+//         };
+//         match &*field {
+//             CornField::Manual(data) => upload_instances(
+//                 entity,
+//                 &mut stored,
+//                 resolved,
+//                 data.clone(),
+//                 &mut commands,
+//                 &mut allocator,
+//             ),
+//             CornField::Generated(_) => {
+//                 let view = loaded.unwrap();
+//                 if resolved.gpu_generation && count > 0 {
+//                     let uniform = data_buffer(
+//                         &mut allocator,
+//                         "corn generation",
+//                         Box::new([GenerationUniform::new(view.field, &images).unwrap()]),
+//                         BufferUsages::UNIFORM,
+//                     );
+//                     let bindgroup = bindgroup(
+//                         &mut allocator,
+//                         "corn generate",
+//                         cache.layout(CornLayout::Generate),
+//                         &[uniform, stored.source],
+//                     );
+//                     commands.entity(entity).insert(GpuCornGeneration {
+//                         uniform,
+//                         bindgroup,
+//                         hexagonal: matches!(view.field.spacing, FieldSpacing::Hex(_)),
+//                     });
+//                 }
+//                 if !resolved.gpu_generation || !resolved.gpu_compaction {
+//                     start_cpu_generation(
+//                         entity,
+//                         view,
+//                         &mut stored,
+//                         resolved,
+//                         &mut commands,
+//                         &mut allocator,
+//                     );
+//                 }
+//                 if config.generator == CornGenerator::ProceduralPrepass {
+//                     commands.entity(entity).insert(ProceduralCornField);
+//                 }
+//             }
+//         }
+//         commands.entity(entity).insert(stored);
+//     }
+// }
 
-/// Procedural CPU fields need a fresh snapshot only when starting another job.
-/// GPU procedural fields already have their uniforms and need no re-extraction.
-fn extract_procedural_jobs(
-    mut commands: Commands,
-    fields: Extract<Query<&CornField>>,
-    images: Extract<Res<Assets<Image>>>,
-    mut procedural: Query<
-        (
-            Entity,
-            &MainEntity,
-            &ExtractedCornField,
-            &mut StoredCornField,
-        ),
-        (
-            With<ProceduralCornField>,
-            Without<CornGenerationTask>,
-            Without<InvalidCornField>,
-        ),
-    >,
-    mut allocator: ResMut<CornResourceAllocator>,
-) {
-    for (entity, main, extracted, mut stored) in &mut procedural {
-        if stored.is_added()
-            || (extracted.resolved.gpu_generation && extracted.resolved.gpu_compaction)
-        {
-            continue;
-        }
-        let Ok(CornField::Generated(desc)) = fields.get(main.id()) else {
-            continue;
-        };
-        if let Some(view) = desc.as_loaded_view(&images) {
-            start_cpu_generation(
-                entity,
-                view,
-                &mut stored,
-                extracted.resolved,
-                &mut commands,
-                &mut allocator,
-            );
-        }
-    }
-}
+// /// Procedural CPU fields need a fresh snapshot only when starting another job.
+// /// GPU procedural fields already have their uniforms and need no re-extraction.
+// fn extract_procedural_jobs(
+//     mut commands: Commands,
+//     fields: Extract<Query<&CornField>>,
+//     images: Extract<Res<Assets<Image>>>,
+//     mut procedural: Query<
+//         (
+//             Entity,
+//             &MainEntity,
+//             &ExtractedCornField,
+//             &mut StoredCornField,
+//         ),
+//         (
+//             With<ProceduralCornField>,
+//             Without<CornGenerationTask>,
+//             Without<InvalidCornField>,
+//         ),
+//     >,
+//     mut allocator: ResMut<CornResourceAllocator>,
+// ) {
+//     for (entity, main, extracted, mut stored) in &mut procedural {
+//         if stored.is_added()
+//             || (extracted.resolved.gpu_generation && extracted.resolved.gpu_compaction)
+//         {
+//             continue;
+//         }
+//         let Ok(CornField::Generated(desc)) = fields.get(main.id()) else {
+//             continue;
+//         };
+//         if let Some(view) = desc.as_loaded_view(&images) {
+//             start_cpu_generation(
+//                 entity,
+//                 view,
+//                 &mut stored,
+//                 extracted.resolved,
+//                 &mut commands,
+//                 &mut allocator,
+//             );
+//         }
+//     }
+// }
 
-fn extract_removed_fields(
-    mut commands: Commands,
-    changes: Extract<Res<CornFieldChanges>>,
-    fields: Extract<
-        Query<
-            (),
-            (
-                With<CornField>,
-                With<CornMaterialHandle>,
-                With<CornPipelineConfig>,
-                With<CornModel>,
-            ),
-        >,
-    >,
-    render_entities: Extract<Query<RenderEntity>>,
-    mut dirty: ResMut<DirtySpecializations>,
-) {
-    for &main in &changes.removed {
-        // A removed and reinserted component in the same frame is still valid.
-        if fields.get(main).is_ok() {
-            continue;
-        }
-        if let Ok(entity) = render_entities.get(main) {
-            commands.entity(entity).remove::<ExtractedCornField>();
-        }
-        // SyncComponent may already have removed the extracted component.
-        dirty.removed_renderables.insert(MainEntity::from(main));
-    }
-}
+// fn extract_removed_fields(
+//     mut commands: Commands,
+//     changes: Extract<Res<CornFieldChanges>>,
+//     fields: Extract<
+//         Query<
+//             (),
+//             (
+//                 With<CornField>,
+//                 With<CornMaterialHandle>,
+//                 With<CornPipelineConfig>,
+//                 With<CornModel>,
+//             ),
+//         >,
+//     >,
+//     render_entities: Extract<Query<RenderEntity>>,
+//     mut dirty: ResMut<DirtySpecializations>,
+// ) {
+//     for &main in &changes.removed {
+//         // A removed and reinserted component in the same frame is still valid.
+//         if fields.get(main).is_ok() {
+//             continue;
+//         }
+//         if let Ok(entity) = render_entities.get(main) {
+//             commands.entity(entity).remove::<ExtractedCornField>();
+//         }
+//         // SyncComponent may already have removed the extracted component.
+//         dirty.removed_renderables.insert(MainEntity::from(main));
+//     }
+// }
 
-pub fn install(app: &mut App) {
-    app.init_resource::<CornFieldChanges>()
-        .add_systems(
-            PostUpdate,
-            check_field_changes
-                .after(AssetEventSystems)
-                .after(TransformSystems::Propagate),
-        )
-        .sub_app_mut(RenderApp)
-        .add_systems(
-            ExtractSchedule,
-            (
-                (extract_fields, extract_procedural_jobs)
-                    .chain()
-                    .in_set(DirtySpecializationSystems::CheckForChanges),
-                extract_removed_fields.in_set(DirtySpecializationSystems::CheckForRemovals),
-            ),
-        );
-}
+// pub fn install(app: &mut App) {
+//     app.init_resource::<CornFieldChanges>()
+//         .add_systems(
+//             PostUpdate,
+//             check_field_changes
+//                 .after(AssetEventSystems)
+//                 .after(TransformSystems::Propagate),
+//         )
+//         .sub_app_mut(RenderApp)
+//         .add_systems(
+//             ExtractSchedule,
+//             (
+//                 (extract_fields, extract_procedural_jobs)
+//                     .chain()
+//                     .in_set(DirtySpecializationSystems::CheckForChanges),
+//                 extract_removed_fields.in_set(DirtySpecializationSystems::CheckForRemovals),
+//             ),
+//         );
+// }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+// #[cfg(test)]
+// mod tests {
+//     use super::*;
 
-    fn cpu_config() -> ResolvedCornConfig {
-        ResolvedCornConfig {
-            gpu_generation: false,
-            async_generation: true,
-            gpu_compaction: false,
-            async_compaction: false,
-            draw_mode: CornDrawMode::Cpu { block: true },
-        }
-    }
+//     fn cpu_config() -> ResolvedCornConfig {
+//         ResolvedCornConfig {
+//             gpu_generation: false,
+//             async_generation: true,
+//             gpu_compaction: false,
+//             async_compaction: false,
+//             draw_mode: CornDrawMode::Cpu { block: true },
+//         }
+//     }
 
-    #[test]
-    fn changes_track_fields_assets_transforms_and_required_component_removal() {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default(), TransformPlugin))
-            .init_asset::<CornMaterial>()
-            .init_asset::<CornAsset>()
-            .init_resource::<CornFieldChanges>()
-            .add_systems(
-                PostUpdate,
-                check_field_changes
-                    .after(AssetEventSystems)
-                    .after(TransformSystems::Propagate),
-            );
-        let material = app
-            .world_mut()
-            .resource_mut::<Assets<CornMaterial>>()
-            .add(CornMaterial::default());
-        let entity = app
-            .world_mut()
-            .spawn((
-                CornField::default(),
-                CornPipelineConfig::default(),
-                CornMaterialHandle(material.clone()),
-                CornModel(Handle::default()),
-            ))
-            .id();
-        app.update();
-        assert!(
-            app.world()
-                .resource::<CornFieldChanges>()
-                .changed
-                .contains(&entity)
-        );
-        app.update();
-        assert!(
-            app.world()
-                .resource::<CornFieldChanges>()
-                .changed
-                .is_empty()
-        );
-        app.world_mut()
-            .get_mut::<Transform>(entity)
-            .unwrap()
-            .translation
-            .x = 1.;
-        app.update();
-        let changes = app.world().resource::<CornFieldChanges>();
-        assert!(changes.changed.contains(&entity));
-        assert!(!changes.settings_changed.contains(&entity));
-        app.world_mut()
-            .get_mut::<CornPipelineConfig>(entity)
-            .unwrap()
-            .generation_backend = GenerationBackend::CpuAsync;
-        app.update();
-        assert!(
-            app.world()
-                .resource::<CornFieldChanges>()
-                .settings_changed
-                .contains(&entity)
-        );
-        app.world_mut()
-            .resource_mut::<Assets<CornMaterial>>()
-            .get_mut(&material)
-            .unwrap()
-            .max_distance = 3.;
-        app.update();
-        assert!(
-            app.world()
-                .resource::<CornFieldChanges>()
-                .changed
-                .contains(&entity)
-        );
-        app.world_mut()
-            .entity_mut(entity)
-            .remove::<CornPipelineConfig>();
-        app.update();
-        assert!(
-            app.world()
-                .resource::<CornFieldChanges>()
-                .removed
-                .contains(&entity)
-        );
-        assert!(
-            !app.world()
-                .resource::<CornFieldChanges>()
-                .changed
-                .contains(&entity)
-        );
-    }
+//     #[test]
+//     fn changes_track_fields_assets_transforms_and_required_component_removal() {
+//         let mut app = App::new();
+//         app.add_plugins((MinimalPlugins, AssetPlugin::default(), TransformPlugin))
+//             .init_asset::<CornMaterial>()
+//             .init_asset::<CornAsset>()
+//             .init_resource::<CornFieldChanges>()
+//             .add_systems(
+//                 PostUpdate,
+//                 check_field_changes
+//                     .after(AssetEventSystems)
+//                     .after(TransformSystems::Propagate),
+//             );
+//         let material = app
+//             .world_mut()
+//             .resource_mut::<Assets<CornMaterial>>()
+//             .add(CornMaterial::default());
+//         let entity = app
+//             .world_mut()
+//             .spawn((
+//                 CornField::default(),
+//                 CornPipelineConfig::default(),
+//                 CornMaterialHandle(material.clone()),
+//                 CornModel(Handle::default()),
+//             ))
+//             .id();
+//         app.update();
+//         assert!(
+//             app.world()
+//                 .resource::<CornFieldChanges>()
+//                 .changed
+//                 .contains(&entity)
+//         );
+//         app.update();
+//         assert!(
+//             app.world()
+//                 .resource::<CornFieldChanges>()
+//                 .changed
+//                 .is_empty()
+//         );
+//         app.world_mut()
+//             .get_mut::<Transform>(entity)
+//             .unwrap()
+//             .translation
+//             .x = 1.;
+//         app.update();
+//         let changes = app.world().resource::<CornFieldChanges>();
+//         assert!(changes.changed.contains(&entity));
+//         assert!(!changes.settings_changed.contains(&entity));
+//         app.world_mut()
+//             .get_mut::<CornPipelineConfig>(entity)
+//             .unwrap()
+//             .generation_backend = GenerationBackend::CpuAsync;
+//         app.update();
+//         assert!(
+//             app.world()
+//                 .resource::<CornFieldChanges>()
+//                 .settings_changed
+//                 .contains(&entity)
+//         );
+//         app.world_mut()
+//             .resource_mut::<Assets<CornMaterial>>()
+//             .get_mut(&material)
+//             .unwrap()
+//             .max_distance = 3.;
+//         app.update();
+//         assert!(
+//             app.world()
+//                 .resource::<CornFieldChanges>()
+//                 .changed
+//                 .contains(&entity)
+//         );
+//         app.world_mut()
+//             .entity_mut(entity)
+//             .remove::<CornPipelineConfig>();
+//         app.update();
+//         assert!(
+//             app.world()
+//                 .resource::<CornFieldChanges>()
+//                 .removed
+//                 .contains(&entity)
+//         );
+//         assert!(
+//             !app.world()
+//                 .resource::<CornFieldChanges>()
+//                 .changed
+//                 .contains(&entity)
+//         );
+//     }
 
-    #[test]
-    fn removing_metadata_releases_buffers_cpu_data_and_tasks() {
-        let mut world = World::new();
-        world.init_resource::<CornResourceAllocator>();
-        let (source, draw_uniform) = {
-            let mut allocator = world.resource_mut::<CornResourceAllocator>();
-            (
-                blank_buffer(&mut allocator, "test source", 32, BufferUsages::VERTEX),
-                blank_buffer(&mut allocator, "test uniform", 16, BufferUsages::UNIFORM),
-            )
-        };
-        let data = Arc::new(vec![CornData::default()]);
-        let weak = Arc::downgrade(&data);
-        let pool = AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
-        let entity = world
-            .spawn((
-                ExtractedCornField {
-                    model: Handle::<CornAsset>::default().id(),
-                    material: Handle::<CornMaterial>::default().id(),
-                    resolved: cpu_config(),
-                    world_from_field: Mat4::IDENTITY,
-                    radius: 1.,
-                    revision: 0,
-                },
-                StoredCornField {
-                    source,
-                    count: 1,
-                    generated: true,
-                    revision: 0,
-                    draw_uniform,
-                    draw_bindgroup: None,
-                    mesh_index: None,
-                },
-                CpuCornInstances(data),
-                CornGenerationTask(pool.spawn(std::future::pending())),
-            ))
-            .id();
-        world.entity_mut(entity).remove::<ExtractedCornField>();
-        world.flush();
-        assert!(world.get::<StoredCornField>(entity).is_none());
-        assert!(world.get::<CornGenerationTask>(entity).is_none());
-        assert!(world.get::<CpuCornInstances>(entity).is_none());
-        assert!(weak.upgrade().is_none());
-        let allocator = world.resource::<CornResourceAllocator>();
-        assert!(!allocator.buffer_exists(&source));
-        assert!(!allocator.buffer_exists(&draw_uniform));
-    }
-}
+//     #[test]
+//     fn removing_metadata_releases_buffers_cpu_data_and_tasks() {
+//         let mut world = World::new();
+//         world.init_resource::<CornResourceAllocator>();
+//         let (source, draw_uniform) = {
+//             let mut allocator = world.resource_mut::<CornResourceAllocator>();
+//             (
+//                 blank_buffer(&mut allocator, "test source", 32, BufferUsages::VERTEX),
+//                 blank_buffer(&mut allocator, "test uniform", 16, BufferUsages::UNIFORM),
+//             )
+//         };
+//         let data = Arc::new(vec![CornData::default()]);
+//         let weak = Arc::downgrade(&data);
+//         let pool = AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+//         let entity = world
+//             .spawn((
+//                 ExtractedCornField {
+//                     model: Handle::<CornAsset>::default().id(),
+//                     material: Handle::<CornMaterial>::default().id(),
+//                     resolved: cpu_config(),
+//                     world_from_field: Mat4::IDENTITY,
+//                     radius: 1.,
+//                     revision: 0,
+//                 },
+//                 StoredCornField {
+//                     source,
+//                     count: 1,
+//                     generated: true,
+//                     revision: 0,
+//                     draw_uniform,
+//                     draw_bindgroup: None,
+//                     mesh_index: None,
+//                 },
+//                 CpuCornInstances(data),
+//                 CornGenerationTask(pool.spawn(std::future::pending())),
+//             ))
+//             .id();
+//         world.entity_mut(entity).remove::<ExtractedCornField>();
+//         world.flush();
+//         assert!(world.get::<StoredCornField>(entity).is_none());
+//         assert!(world.get::<CornGenerationTask>(entity).is_none());
+//         assert!(world.get::<CpuCornInstances>(entity).is_none());
+//         assert!(weak.upgrade().is_none());
+//         let allocator = world.resource::<CornResourceAllocator>();
+//         assert!(!allocator.buffer_exists(&source));
+//         assert!(!allocator.buffer_exists(&draw_uniform));
+//     }
+// }
