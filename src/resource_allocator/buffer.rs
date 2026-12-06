@@ -1,15 +1,16 @@
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use bevy::{
     prelude::*,
-    platform::collections::{HashMap, HashSet, hash_map::Entry}, 
+    platform::collections::{HashMap, HashSet}, 
     render::{
         render_resource::*,
         renderer::{RenderDevice, RenderQueue},
     },
 };
 use bytemuck::Pod;
-use crossbeam_channel::{Receiver, Sender, TryRecvError};
-use super::{CornResourceHandle, CornResourceId, HandleDropIter};
+use crate::resource_allocator::HandleManager;
+
+use super::{CornResourceHandle, CornResourceId};
 
 /// Handle to a buffer, on drop of all handles, the corresponding resource is automatically dropped
 #[derive(Debug, Clone)]
@@ -20,19 +21,12 @@ impl std::ops::Deref for CornBufferHandle{
 }
 
 /// Handles the creation and management of Buffers
+#[derive(Default)]
 pub struct CornBuffers {
     pub(super) entries: HashMap<CornResourceId, CornBuffer>,
     next_id: CornResourceId,
     pending: HashSet<CornResourceId>,
-    deallocate: Receiver<CornResourceId>,
-    handle_sender: Sender<CornResourceId>,
-    weak_handles: HashMap<CornResourceId, Weak<CornResourceHandle>>
-}
-impl Default for CornBuffers{
-    fn default() -> Self {
-        let (handle_sender, deallocate) = crossbeam_channel::unbounded();
-        Self{entries: default(), next_id: 0, pending: default(), handle_sender, deallocate, weak_handles: default()}
-    }
+    handles: HandleManager
 }
 impl CornBuffers {
     /// Reserves a buffer id to use
@@ -50,35 +44,7 @@ impl CornBuffers {
     /// Produces a handle for a specific buffer
     pub fn get_handle(&mut self, id: &CornResourceId) -> Option<CornBufferHandle>{
         if !self.entries.contains_key(id) {None}
-        else {
-            let CornBuffers{
-                weak_handles, 
-                handle_sender, 
-                ..
-            } = self;
-            match weak_handles.entry(*id) {
-                Entry::Occupied(mut entry) => {
-                    if let Some(handle) = entry.get().upgrade() {
-                        Some(CornBufferHandle(handle))
-                    } else {
-                        let handle = Arc::new(CornResourceHandle { 
-                            id: *id, 
-                            drop_sender: handle_sender.clone() 
-                        });
-                        entry.insert(Arc::<CornResourceHandle>::downgrade(&handle));
-                        Some(CornBufferHandle(handle))
-                    }
-                }
-                Entry::Vacant(entry) => {
-                    let handle = Arc::new(CornResourceHandle { 
-                        id: *id, 
-                        drop_sender: handle_sender.clone() 
-                    });
-                    entry.insert(Arc::<CornResourceHandle>::downgrade(&handle));
-                    Some(CornBufferHandle(handle))
-                }
-            }
-        }
+        else {Some(CornBufferHandle(self.handles.get_handle(*id)))}
     }
     /// Checks whether an id refers to a cached buffer
     pub fn buffer_exists(&self, id: &CornResourceId) -> bool {self.entries.contains_key(id)}
@@ -114,19 +80,13 @@ impl CornBuffers {
     }
     /// Returns an iterator over all buffers whose handles have been dropped. \
     /// consuming the iterator calls deallocate on self and returns the deallocated id.
-    pub(super) fn poll_deallocate<'a>(&'a mut self) -> HandleDropIter<'a, Self>{
-        HandleDropIter{
-            deallocator: self,
-            poller: Box::new(|this| {
-                let id = match this.deallocate.try_recv(){
-                    Ok(id) => id,
-                    Err(TryRecvError::Empty) => {return None;},
-                    Err(TryRecvError::Disconnected) => {panic!("CornBuffer's Handle channel was disconnected.")}
-                };
-                this.deallocate_buffer(&id);
-                Some(id)
-            })
-        }
+    pub(super) fn poll_deallocate<'a>(&'a mut self) -> impl Iterator<Item = CornResourceId>{
+        let Self{handles, entries, pending, ..} = self;
+        handles.get_dropped().map(|id| {
+            entries.remove(&id);
+            pending.remove(&id);
+            id
+        })
     }
     /// Allocates all pending buffers
     pub(super) fn prepare_buffers(&mut self, device: &RenderDevice, queue: &RenderQueue) {

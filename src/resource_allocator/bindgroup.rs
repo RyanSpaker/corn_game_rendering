@@ -1,15 +1,14 @@
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use bevy::{
     prelude::*, ecs::system::SystemParam, 
-    platform::collections::{HashMap, HashSet, hash_map::Entry}, 
+    platform::collections::{HashMap, HashSet}, 
     render::{
         mesh::{MeshMetadataFallbackBuffer, allocator::MeshAllocator},
         render_resource::*,
         renderer::RenderDevice,
     },
 };
-use crossbeam_channel::{Receiver, Sender};
-use crate::mesh_binding::CornMeshUniforms;
+use crate::{mesh_binding::CornMeshUniforms, resource_allocator::HandleManager};
 use super::{CornResourceHandle, CornResourceId, CornResourceAllocator, buffer::{CornBufferDesc, CornBuffer}, instances::CornInstanceData};
 
 
@@ -22,6 +21,7 @@ impl std::ops::Deref for CornBindgroupHandle{
 }
 
 /// Handles the creation and management of bindgroups. Including buffer -> bindgroup coupling.
+#[derive(Default)]
 pub struct CornBindGroups {
     entries: HashMap<CornResourceId, CornBindGroup>,
     next_id: CornResourceId,
@@ -34,26 +34,7 @@ pub struct CornBindGroups {
     /// Set of dependent Bindgroups of instance buffer, per Entity.
     instance_dependencies: HashMap<Entity, HashSet<CornResourceId>>,
 
-    deallocate: Receiver<CornResourceId>,
-    handle_sender: Sender<CornResourceId>,
-    weak_handles: HashMap<CornResourceId, Weak<CornResourceHandle>>
-}
-impl Default for CornBindGroups{
-    fn default() -> Self {
-        let (handle_sender, deallocate) = crossbeam_channel::unbounded();
-        Self {
-            entries: default(),
-            next_id: 0,
-            pending: default(),
-            pending_buffers: default(),
-            unstable: default(),
-            buffer_dependencies: default(),
-            instance_dependencies: default(),
-            deallocate,
-            handle_sender,
-            weak_handles: default()
-        }
-    }
+    handles: HandleManager
 }
 impl CornBindGroups {
     /// Sets all bindgroups dependent on the buffer as pending, erasing prepared results.
@@ -109,35 +90,7 @@ impl CornBindGroups {
     /// Produces a handle for a specific buffer
     pub fn get_handle(&mut self, id: &CornResourceId) -> Option<CornBindgroupHandle>{
         if !self.entries.contains_key(id) {None}
-        else {
-            let Self{
-                weak_handles, 
-                handle_sender, 
-                ..
-            } = self;
-            match weak_handles.entry(*id) {
-                Entry::Occupied(mut entry) => {
-                    if let Some(handle) = entry.get().upgrade() {
-                        Some(CornBindgroupHandle(handle))
-                    } else {
-                        let handle = Arc::new(CornResourceHandle { 
-                            id: *id, 
-                            drop_sender: handle_sender.clone() 
-                        });
-                        entry.insert(Arc::<CornResourceHandle>::downgrade(&handle));
-                        Some(CornBindgroupHandle(handle))
-                    }
-                }
-                Entry::Vacant(entry) => {
-                    let handle = Arc::new(CornResourceHandle { 
-                        id: *id, 
-                        drop_sender: handle_sender.clone() 
-                    });
-                    entry.insert(Arc::<CornResourceHandle>::downgrade(&handle));
-                    Some(CornBindgroupHandle(handle))
-                }
-            }
-        }
+        else {Some(CornBindgroupHandle(self.handles.get_handle(*id)))}
     }
     /// Allocates a new bindgroup returning the id.
     pub fn allocate_bindgroup(&mut self, desc: CornBindGroupDesc) -> CornResourceId{
@@ -199,7 +152,7 @@ impl CornBindGroups {
         device: &RenderDevice,
         resources: BindGroupAllocationResources
     ){
-        while let Ok(bindgroup) = self.deallocate.try_recv(){
+        while let Some(bindgroup) = self.handles.recv_dropped(){
             self.deallocate_bindroup(bindgroup);
         }
         let Self{pending, unstable, entries, ..} = self;

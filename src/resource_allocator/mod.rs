@@ -2,12 +2,14 @@ pub mod buffer;
 pub mod bindgroup;
 pub mod instances;
 
+use std::sync::{Arc, Weak};
+
 use bevy::{
-    prelude::*, render::{
+    platform::collections::{HashMap, hash_map::Entry}, prelude::*, render::{
         Render, RenderApp, RenderSystems, renderer::{RenderDevice, RenderQueue},
     },
 };
-use crossbeam_channel::Sender;
+use crossbeam_channel::{Receiver, Sender};
 
 pub use self::{
     buffer::{CornBufferHandle, CornBuffers, CornBufferDesc, BufferData, SharedBufferData},
@@ -28,17 +30,66 @@ impl Drop for CornResourceHandle{
         self.drop_sender.send(self.id);
     }
 }
-pub struct HandleDropIter<'a, H> where H: Sized{
-    deallocator: &'a mut H,
-    poller: Box<dyn Fn(&mut H) -> Option<CornResourceId>>
+pub struct HandleDropIter<'a> {
+    deallocator: &'a mut HandleManager,
 }
-impl<'a, H: Sized> Iterator for HandleDropIter<'a, H>{
+impl<'a> Iterator for HandleDropIter<'a>{
     type Item = CornResourceId;
 
     fn next(&mut self) -> Option<Self::Item> {
-        (self.poller)(self.deallocator)
+        self.deallocator.recv_dropped()
     }
 }
+
+struct HandleManager{
+    drop_reciever: Receiver<CornResourceId>,
+    drop_sender: Sender<CornResourceId>,
+    weak_handles: HashMap<CornResourceId, Weak<CornResourceHandle>>
+}
+impl Default for HandleManager{
+    fn default() -> Self {
+        let (drop_sender, drop_reciever) = crossbeam_channel::unbounded();
+        Self{drop_reciever, drop_sender, weak_handles: default()}
+    }
+}
+impl HandleManager{
+    fn get_dropped<'a>(&'a mut self) -> HandleDropIter<'a>{
+        HandleDropIter { deallocator: self }
+    }
+    fn recv_dropped(&mut self) -> Option<CornResourceId>{
+        self.drop_reciever.try_recv().ok()
+    }
+    fn get_handle(&mut self, id: CornResourceId) -> Arc<CornResourceHandle>{
+        let HandleManager{
+            weak_handles, 
+            drop_sender, 
+            ..
+        } = self;
+        match weak_handles.entry(id) {
+            Entry::Occupied(mut entry) => {
+                if let Some(handle) = entry.get().upgrade() {
+                    handle
+                } else {
+                    let handle = Arc::new(CornResourceHandle { 
+                        id, 
+                        drop_sender: drop_sender.clone() 
+                    });
+                    entry.insert(Arc::<CornResourceHandle>::downgrade(&handle));
+                    handle
+                }
+            }
+            Entry::Vacant(entry) => {
+                let handle = Arc::new(CornResourceHandle { 
+                    id,
+                    drop_sender: drop_sender.clone() 
+                });
+                entry.insert(Arc::<CornResourceHandle>::downgrade(&handle));
+                handle
+            }
+        }
+    }
+}
+
 
 /// Queues render resources for the appropriate prepare sets. Instance storage is
 /// selected by extraction; generation can subsequently supply either CPU or GPU data.
