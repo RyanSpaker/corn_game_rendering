@@ -81,10 +81,7 @@ pub struct CornGenerationConfig{
 //     }
 // }
 
-/// Only draw metadata survives extraction. Descriptions and manual input stay in
-/// the main world; task snapshots and deferred uploads own their temporary data.
 #[derive(Component)]
-#[component(on_remove = remove_field_resources)]
 pub struct ExtractedCornField {
     pub model: AssetId<CornAsset>,
     pub mesh: AssetId<Mesh>,
@@ -182,6 +179,8 @@ struct PendingCornField;
 
 fn remove_field_resources(mut world: DeferredWorld, context: HookContext) {
     world.commands().entity(context.entity).remove::<(
+        crate::compaction::GpuCompaction,
+        crate::compaction::CpuCompaction,
         StoredCornField,
         CpuCornInstances,
         CornGenerationTask,

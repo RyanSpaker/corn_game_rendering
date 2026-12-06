@@ -2,7 +2,7 @@
 
 use crate::{
     algorithms::generate::FieldBase,
-    field::{FieldDesc, LoadedFieldDescView},
+    field::{LoadedFieldDescView},
 };
 use bevy::{mesh::VertexFormat, prelude::*, render::render_resource::ShaderType};
 use bytemuck::{Pod, Zeroable};

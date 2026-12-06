@@ -40,6 +40,9 @@ one element for empty buffers. Conservative buffers retain capacity on shrink an
 regrowth within capacity. Data updates reuse writable allocations; incompatible
 usage or growth requires replacement. `set_buffer_count` detaches an entity count
 dependency; `set_buffer_instance_dependency` attaches or retargets one. Dependencies
+can set `instance_count_divisor` to allocate `ceil(instance_count / divisor)` elements,
+for example one prefix vector per 256 instances in GPU compaction. The default is 1.
+Dependencies
 wait when an entity has no known count, and track CPU data, GPU destinations,
 readbacks, and chained dependencies. Cycles are rejected.
 

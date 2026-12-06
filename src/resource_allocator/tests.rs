@@ -708,6 +708,41 @@ fn count_dependencies_propagate_through_instance_sources() {
 }
 
 #[test]
+fn rounded_instance_dependencies_follow_workgroup_boundaries() {
+    let entity = World::new().spawn_empty().id();
+    let mut allocator = CornResourceAllocator::default();
+    let prefixes = allocator.allocate_buffer(CornBuffer {
+        element_size: 12,
+        instance_count_dep: Some(entity),
+        instance_count_divisor: 256,
+        ..default()
+    });
+    let parents = allocator.allocate_buffer(CornBuffer {
+        element_size: 12,
+        instance_count_dep: Some(entity),
+        instance_count_divisor: 65536,
+        ..default()
+    });
+    assert_eq!(allocator.buffer_element_count(&prefixes), None);
+    for (count, chunks, groups) in [(0, 0, 0), (256, 1, 1), (257, 2, 1), (65537, 257, 2)] {
+        allocator.queue_gpu_instances(entity, count);
+        assert_eq!(allocator.buffer_element_count(&prefixes), Some(chunks));
+        assert_eq!(allocator.buffer_element_count(&parents), Some(groups));
+    }
+    allocator.update_buffer_data(&prefixes, Box::new([1_u32; 6]));
+    assert_eq!(allocator.buffer_element_count(&prefixes), Some(257));
+    allocator.deallocate_instances(entity);
+    assert_eq!(allocator.buffer_element_count(&prefixes), None);
+    allocator.set_cpu_instances(entity, instances(257));
+    assert_eq!(allocator.buffer_element_count(&prefixes), Some(2));
+    allocator.set_buffer_count(&prefixes, 7);
+    allocator.set_cpu_instances(entity, instances(2));
+    assert_eq!(allocator.buffer_element_count(&prefixes), Some(7));
+    allocator.set_buffer_instance_dependency(&prefixes, entity);
+    assert_eq!(allocator.buffer_element_count(&prefixes), Some(1));
+}
+
+#[test]
 #[should_panic(expected = "cyclic instance count dependency")]
 fn count_dependencies_cannot_cycle_through_existing_instances() {
     let entity = World::new().spawn_empty().id();

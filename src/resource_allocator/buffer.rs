@@ -56,7 +56,7 @@ impl CornResourceAllocator {
             .max(id.checked_add(1).expect("buffer IDs exhausted"));
         self.buffers.remove(&id);
         if let Some(entity) = buffer.instance_count_dep {
-            buffer.element_count = self.instance_count(entity);
+            buffer.element_count = buffer.count_from_instances(self.instance_count(entity));
             self.buffers
                 .instance_dependencies
                 .entry(entity)
@@ -108,7 +108,9 @@ impl CornResourceAllocator {
             .get(id)
             .expect("buffer ID does not exist")
             .instance_count_dep;
-        let count = dependency.map(|entity| self.instance_count(entity));
+        let count = dependency.map(|entity| {
+            self.buffers.entries[id].count_from_instances(self.instance_count(entity))
+        });
         let buffer = self
             .buffers
             .entries
@@ -170,7 +172,7 @@ impl CornResourceAllocator {
             .entry(entity)
             .or_default()
             .insert(*id);
-        buffer.set_optional_count(count);
+        buffer.set_optional_count(buffer.count_from_instances(count));
         self.buffers.pending.insert(*id);
         self.buffer_changed(*id);
     }
@@ -225,6 +227,7 @@ impl CornBuffers {
         let mut changed = Vec::new();
         for id in ids {
             let buffer = self.entries.get_mut(id).unwrap();
+            let count = buffer.count_from_instances(count);
             if buffer.element_count == count {
                 continue;
             }
@@ -259,6 +262,9 @@ pub struct CornBuffer {
     pub element_size: u64,
     pub element_count: Option<u64>,
     pub instance_count_dep: Option<Entity>,
+    /// Round an instance dependency up to groups of this many instances.
+    /// For example, 256 allocates one element per compute workgroup.
+    pub instance_count_divisor: u64,
     pub buffer: Option<Buffer>,
     /// Pending bytes; released after uploading.
     pub data: Option<Box<dyn BufferData>>,
@@ -275,6 +281,7 @@ impl Default for CornBuffer {
             element_size: 1,
             element_count: Some(1),
             instance_count_dep: None,
+            instance_count_divisor: 1,
             buffer: None,
             data: None,
             mac: false,
@@ -312,6 +319,10 @@ impl CornBuffer {
     }
     fn validate(&self) {
         assert!(
+            self.instance_count_divisor > 0,
+            "instance_count_divisor must be positive"
+        );
+        assert!(
             self.element_size > 0,
             "buffer element_size must be positive"
         );
@@ -319,6 +330,9 @@ impl CornBuffer {
         if let Some(data) = &self.data {
             Self::count_for_size(data.len() as u64, self.element_size);
         }
+    }
+    fn count_from_instances(&self, count: Option<u64>) -> Option<u64> {
+        count.map(|count| count.div_ceil(self.instance_count_divisor))
     }
     pub fn logical_size(&self) -> Option<u64> {
         self.element_count.map(|count| {

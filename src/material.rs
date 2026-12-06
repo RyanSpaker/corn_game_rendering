@@ -107,6 +107,7 @@ impl RenderAsset for PreparedCornMaterial {
             wireframe,
             debug_instance_colors,
         } = source_asset;
+        lod_distances.sort_by(f32::total_cmp);
         lod_distances.push(max_distance);
         let cutoff_count = lod_distances.len();
         let color = CornMaterialUniform::from(color);

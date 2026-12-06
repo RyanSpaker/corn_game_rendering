@@ -286,7 +286,7 @@ impl RenderAsset for PreparedCornAsset {
     type Param = SResMut<CornResourceAllocator>;
     fn prepare_asset(
         source_asset: CornAsset,
-        asset_id: AssetId<CornAsset>,
+        _: AssetId<CornAsset>,
         allocator: &mut SystemParamItem<Self::Param>,
         previous_asset: Option<&Self>,
     ) -> Result<Self, PrepareAssetError<CornAsset>> {

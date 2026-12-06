@@ -41,6 +41,7 @@ impl Plugin for CornRenderingPlugin {
         material::install(app);
         pipeline::install(app);
         generation::install(app);
+        compaction::install(app);
         // extract::install(app);
         diagnostics::install(app);
         render::install(app);
@@ -53,6 +54,7 @@ impl Plugin for CornRenderingPlugin {
 pub mod prelude {
     pub use crate::{
         CornRenderingPlugin,
+        compaction::CornMainCamera,
         asset::{CornAsset, CornAssetPlugin, CornLOD, CornModel, DefaultCornModel},
         uniforms::CornData,
         diagnostics::CornRenderSettings,

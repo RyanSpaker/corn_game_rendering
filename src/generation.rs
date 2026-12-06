@@ -5,7 +5,7 @@ use crate::{algorithms::generate::generate_instances, diagnostics::CornRenderSet
 #[derive(Debug, Clone, Component)]
 pub struct GpuGeneration{
     /// Created on construct, erased on generate.
-    uniform_buffer: CornBufferHandle,
+    _ub: CornBufferHandle,
     /// Created on construct, erased on generate.
     bindgroup: CornBindgroupHandle,
     pipeline: Option<CachedComputePipelineId>,
@@ -41,12 +41,12 @@ impl GpuGeneration{
                 (1, CornBindGroupResource::ManagedBuffer(instance_buffer))
             ]
         ));
-        let uniform_buffer = allocator.get_buffer_handle(&uniform_buffer).unwrap();
+        let _ub = allocator.get_buffer_handle(&uniform_buffer).unwrap();
         let bindgroup = allocator.get_bindgroup_handle(&bindgroup).unwrap();
         let dispatch_x = instance_count.min(dispatch_limit);
         let dispatch_y = instance_count.div_ceil(dispatch_x);
 
-        Self{uniform_buffer, is_hexagonal, bindgroup, is_finished: false, pipeline: None, dispatch_grid: (dispatch_x, dispatch_y)}
+        Self{_ub, is_hexagonal, bindgroup, is_finished: false, pipeline: None, dispatch_grid: (dispatch_x, dispatch_y)}
     }
     /// Specializes the generate pipeline for the current generation work.
     pub fn queue_pipelines(
