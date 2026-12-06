@@ -1,9 +1,13 @@
-//! CPU-only WESL compilation and Naga validation, including every draw variant.
+//! CPU-only WESL compilation and Naga validation of the compute shaders.
 
 fn compile(source: &str, flags: &[(&str, bool)]) {
-    let root = wesl::syntax::ModulePath::from_path("/corn.wesl");
+    let root = wesl::syntax::ModulePath::from_path("/test.wesl");
     let mut resolver = wesl::VirtualResolver::new();
-    resolver.add_module(root.clone(), include_str!("../src/shaders/corn.wesl").into());
+    resolver.add_module(root.clone(), source.into());
+    resolver.add_module(
+        wesl::syntax::ModulePath::from_path("/corn.wesl"),
+        include_str!("../src/shaders/corn.wesl").into(),
+    );
     let mut options = wesl::CompileOptions {
         imports: true,
         condcomp: true,

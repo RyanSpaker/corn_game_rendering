@@ -59,7 +59,7 @@ pub mod prelude {
         uniforms::CornData,
         diagnostics::CornRenderSettings,
         dev::diagnostics_overlay::CornDiagnosticsPlugin,
-        field::{CornField, FieldDesc, FieldSpacing, LoadedFieldDesc, LoadedFieldDescView},
+        field::{CornField, FieldCarver, FieldDesc, FieldShape, FieldSpacing, LoadedFieldDesc, LoadedFieldDescView},
         material::{CornMaterial, CornMaterialHandle},
         pipeline::{
             CornDrawMode, CornGenerator, CornPipelineConfig, GenerationBackend,

@@ -28,7 +28,6 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut models: ResMut<Assets<CornAsset>>,
-    mut configs: ResMut<Assets<CornPipelineConfig>>,
     mut materials: ResMut<Assets<CornMaterial>>,
 ) {
     let args: Vec<_> = std::env::args().collect();
@@ -49,10 +48,10 @@ fn setup(
         draw_mode: if args.iter().any(|a| a == "--direct")
             || matches!(
                 compact_backend,
-                GenerationBackend::Cpu | GenerationBackend::CpuAsync
+                GenerationBackend::CpuBlocking | GenerationBackend::CpuAsync
             ) {
             CornDrawMode::Cpu {
-                run_async: compact_backend == GenerationBackend::CpuAsync,
+                block: compact_backend != GenerationBackend::CpuAsync,
             }
         } else if indiv {
             CornDrawMode::Gpu { multi_draw: false }
@@ -62,7 +61,7 @@ fn setup(
     };
     commands.spawn((
         CornField::Generated(FieldDesc {
-            half_extents: Vec2::splat((side as f32 - 1.) * 0.5),
+            shape: FieldShape::Rectangular(Vec2::splat((side as f32 - 1.) * 0.5)),
             spacing: if hex {
                 FieldSpacing::Hex(1.0)
             } else {
@@ -71,7 +70,7 @@ fn setup(
             ..Default::default()
         }),
         CornModel(support::model(&mut meshes, &mut models)),
-        CornPipeline(configs.add(config)),
+        config,
         CornMaterialHandle(materials.add(CornMaterial {
             lod_distances: vec![15., 45.],
             ..default()
@@ -82,6 +81,7 @@ fn setup(
         Transform::default().looking_to(Vec3::new(1., -1., -1.), Vec3::Y),
     ));
     commands.spawn((
+        CornMainCamera,
         Camera3d::default(),
         Transform::from_xyz(side as f32 * 0.5, 6., side as f32 * 0.5)
             .looking_to(Vec3::new(0., -0.1, -1.), Vec3::Y),
@@ -97,7 +97,7 @@ fn toggle_logging(keys: Res<ButtonInput<KeyCode>>, mut settings: ResMut<CornRend
 fn backend(args: &[String], prefix: &str, fallback: GenerationBackend) -> GenerationBackend {
     for (flag, backend) in [
         ("cpu-async", GenerationBackend::CpuAsync),
-        ("cpu", GenerationBackend::Cpu),
+        ("cpu", GenerationBackend::CpuBlocking),
         ("gpu", GenerationBackend::Gpu),
     ] {
         if args.iter().any(|arg| *arg == format!("--{prefix}{flag}")) {

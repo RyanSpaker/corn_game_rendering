@@ -1,11 +1,13 @@
 # Instanced corn
 
-Bevy 0.19.1 rendering for rectangular and hexagonal corn fields and manually
-specified instances. Each field has a persistent instance stream; each camera
-has independent culling, stable LOD compaction, and indexed instancing.
+Bevy 0.20.1 rendering for generated and manually specified corn fields. Each field
+owns a persistent instance stream and compaction result. All cameras draw the
+instances selected by the main corn camera.
 
 ```sh
+cargo run
 cargo run --example corn_fields
+cargo run --example corn_model_load
 cargo run --example corn_benchmark -- --side=1024 --hex
 cargo run --example corn_benchmark -- --side=256 --cpu
 cargo run --example corn_benchmark -- --individual
@@ -13,9 +15,9 @@ cargo run --example corn_benchmark -- --cpu-async --direct
 cargo run --example corn_benchmark -- --gen-cpu-async --comp-gpu
 ```
 
-The field and benchmark examples create their models in code. In `corn_fields`,
-I toggles the inspector, C cycles GPU/CPU/async CPU backends, and L toggles LOD
-colors. The `corn_model_load` example loads `assets/corn.glb`.
+The field and benchmark examples create models in code. In `corn_fields`, I toggles
+the inspector, C cycles GPU/blocking CPU/async CPU backends, and L toggles LOD colors.
+The main program and `corn_model_load` load `assets/corn.glb`.
 
 ## Main-world API
 
@@ -26,19 +28,16 @@ use corn_game_rendering::prelude::*;
 fn setup(
     mut commands: Commands,
     server: Res<AssetServer>,
-    mut configs: ResMut<Assets<CornPipelineConfig>>,
     mut materials: ResMut<Assets<CornMaterial>>,
 ) {
     commands.spawn((
         CornField::Generated(FieldDesc {
-            half_extents: Vec2::splat(128.0),
+            shape: FieldShape::Rectangular(Vec2::splat(128.0)),
             spacing: FieldSpacing::Hex(1.0),
             seed: 42,
             ..default()
         }),
-        CornPipeline(configs.add(CornPipelineConfig {
-            ..default()
-        })),
+        CornPipelineConfig::default(),
         CornMaterialHandle(materials.add(CornMaterial {
             lod_distances: vec![15.0, 40.0],
             max_distance: 200.0,
@@ -46,148 +45,128 @@ fn setup(
         })),
         CornModel(server.load("corn.glb")),
     ));
+    commands.spawn((
+        CornMainCamera,
+        Camera3d::default(),
+        Transform::from_xyz(0.0, 5.0, 20.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
 }
 ```
 
 Add `CornRenderingPlugin` after `DefaultPlugins`. It installs the model loader
 unless `CornAssetPlugin` was already added. Install
 `CornAssetPlugin::with_default_model(...)` first to use `DefaultCornModel`.
+`CornPipelineConfig` is a component on each field; edit it through a query to
+change backends or generation modes at runtime. Materials and models are assets.
 Fields require transform and visibility components automatically; no `Mesh3d`
 or standard material is needed. Parent transforms, visibility, render layers,
-multiple cameras, target formats, and MSAA use Bevy's normal view pipeline.
+target formats, and MSAA use Bevy's normal view pipeline.
 
-`FieldDesc.center` offsets the field center from its entity origin.
-`half_extents` describe half the X/Z dimensions. Rectangular grids include their
-minimum boundary and subsequent positions within the extents. Hexagonal rows
-alternate between long and short rows; odd rows start half a spacing later,
-with row spacing `sqrt(3)/2` times neighbor spacing. `FieldSpacing::Rect` and
-`FieldSpacing::Hex` select the layout independently of the pipeline. Infinite
-spacing produces one centered position on that dimension. Jitter is in `[0,1]`;
-scales must be finite, positive, and ordered.
+Mark a camera with `CornMainCamera` to select its position and frustum for culling
+and LOD classification. Without a marker, the first active Core3d camera by order
+and entity is used. Additional cameras share this classification.
 
-Manual fields use `CornField::Manual(Vec<CornData>)` and the default pipeline
-(`PreGenerated`). Offsets, scale, sine/cosine rotation, UUID, and
-enabled flags are preserved. Disabled instances are omitted by compaction.
+`FieldDesc.shape` selects `Empty` (the default), `Rectangular(half_extents)`,
+`Circular(radius)`, `Hexagon(radius)`, or `FromCarver`. `FieldDesc.center` offsets
+positions from the entity origin. `FieldSpacing::Rect` and `FieldSpacing::Hex`
+select grid spacing; `Random(count)` selects seeded random positions in rectangular
+or circular fields. Hexagonal fields require hexagonal spacing. Zero extents
+produce an empty grid; infinite spacing selects centered singleton axes.
+Jitter and signed scale ranges must be finite, with the scale range ordered.
 
-Material distances must be nonnegative and non-NaN. Transitions are sorted;
-missing transitions use `max_distance`, and transitions beyond the model's LOD
-count are ignored. Exact transition distances select the next LOD. Infinity is
-unlimited. Instance bounding spheres overlapping the maximum distance or a
-frustum plane remain visible, including nonuniform scale and shear.
+`FieldCarver::Image` resolves an image dependency; `FromCarver` uses its dimensions
+for the base extents. The automatic path-carving adapter currently returns
+`PathCarver::None`. Explicit image masks can be used through the algorithm API.
+Missing image assets remain pending and are retried; image edits invalidate
+instance generation.
+
+Manual fields use `CornField::Manual(Vec<CornData>)`. Offsets, scale, sine/cosine
+rotation, UUID, and enabled flags are preserved. Disabled instances are omitted
+by compaction. Material distances must be nonnegative and non-NaN. Transitions
+are sorted; missing transitions use `max_distance`, and excess transitions are
+ignored. Exact transition distances select the next LOD. Infinity is unlimited.
+Instance bounding spheres overlapping the maximum distance or a frustum plane
+remain visible, including nonuniform scale and shear.
 
 ## Rendering and ownership
 
-`render.rs` connects extraction, queueing, preparation, and drawing. Corn fields
-are retained `Opaque3d` phase items alongside Bevy PBR meshes. Queueing reads
-`DirtySpecializations` and Bevy's visibility change lists. Assets still loading
-are retried with a corn-specific `PendingQueues`. Extraction copies components
-and assets without validation. `prepare_fields` validates changed fields in the
-render world and attaches `InvalidCornField` on failure. `queue_fields` removes
-invalid specializations and only specializes valid dirty fields. Fixing a field
-or one of its assets triggers validation and queueing again. Corn queues after
-PBR and removes only its own entries from the shared opaque phase.
+`extract.rs` validates changed descriptions and dependencies, resolves supported
+backends, and installs the render-world generation and compaction components.
+`InvalidCornGeneration` and `InvalidCornField` report generation and drawing errors
+independently. Pending assets and readbacks are retried. Field changes cancel
+obsolete tasks and replace their owned resources.
 
-`CornMeshUniforms` owns a corn-specific `GpuArrayBuffer<MeshUniform>`. Each field
-gets an array index, with dynamic offsets on devices requiring uniform arrays.
-The WGSL draw shader imports Bevy's PBR lighting and post-lighting functions.
-Bind groups 0 and 1 come from PBR; group 2 extends
-`MeshPipeline.mesh_layouts.model_only` with the field uniform at binding 10;
-group 3 contains the corn material. Pipeline descriptions, layouts, and mesh
-bind-group creation live in `data.rs`, with runtime resources passed as arguments.
-`MeshPipelineKey` supplies PBR's view-dependent layouts and shader definitions.
-The compute shaders remain WESL.
+`render.rs` specializes and queues retained `Opaque3d` items alongside Bevy PBR
+meshes. Corn queues after PBR and removes only entries owned by the corn draw
+command. Changed fields, assets, and view settings trigger specialization again.
+`CornMeshUniforms` owns a corn-specific `GpuArrayBuffer<MeshUniform>` with an index
+for each field and dynamic offsets on devices requiring uniform arrays.
 
-Resource preparation handles CPU generation, async tasks, compute buffers,
-uniform uploads, and bind groups. Deferred buffer/bind-group requests use
-`CornResourceAllocator`. Field replacement and removal release owned resources;
-per-view resources are released when a field becomes invisible or a camera is
-removed. Reallocated dependencies cause bind groups to be rebuilt.
+The draw shader imports Bevy PBR lighting and post-lighting functions. Bind groups
+0 and 1 come from PBR; group 2 extends the model mesh layout with a field uniform
+at binding 10; group 3 contains the corn material. Shader layouts and pipeline
+descriptions live in `shaders.rs`; mesh bindings live in `mesh_binding.rs`.
+`CornResourceAllocator` manages deferred buffers, bind groups, instance storage,
+and asynchronous GPU readbacks. Reallocated dependencies rebuild bind groups.
 
-`queue_fields` also populates custom generation and culling compute phases.
-They execute in `Core3d` before the opaque pass: generation is shared across
-cameras, followed by per-camera voting, scans, indirect arguments, and compaction.
-`PreGenerated` retains its source; `ProceduralPrepass` regenerates each frame.
-`ProceduralVertex` is a TODO and currently marks the field invalid. The draw
-shader only consumes prepared instance data.
-On llvmpipe, multi-draw requests fall back to individual indirect draws because
-large later LODs can disappear in multi-draw; GPU generation and compaction remain enabled.
+Generation and compaction run before the Core3d opaque pass. GPU compaction uses
+voting, hierarchical scans, indirect arguments, and stable scatter. The two-level
+prefix hierarchy supports up to **256³ = 16,777,216 instances**. Dispatches span two
+dimensions to respect workgroup-count limits. Instance data uses 32 bytes per
+instance in each source/output stream; buffer limits and scan capacity are
+validated before allocation.
 
-The two-level prefix hierarchy supports up to **256³ = 16,777,216 instances**.
-A 128-thread workgroup processes 256 instances using a Blelloch scan. Two more
-scans resolve chunk and parent prefixes before stable scatter. Dispatches span
-two dimensions to respect workgroup-count limits. Source/output buffers require
-32 bytes per instance; device binding limits and scan capacity
-are checked before allocating a field.
+`PreGenerated` retains its source; `ProceduralPrepass` regenerates continuously.
+`ProceduralVertex` is not implemented and produces a generation error. The draw
+shader consumes prepared instances. On llvmpipe, multi-draw requests fall back to
+individual indirect draws because large later LODs can disappear in multi-draw.
 
 `GenerationBackend` selects generation independently of drawing:
 
 | Backend | Execution |
 | --- | --- |
-| `Auto` / `Gpu` | Compute when required device capabilities are available; CPU otherwise. |
-| `Cpu` | Complete the async CPU algorithm on the render thread. |
+| `Auto` / `Gpu` | Compute for supported descriptions and devices; CPU otherwise. |
+| `CpuBlocking` | Complete the async CPU routine on the render thread. |
 | `CpuAsync` | Run on Bevy's `AsyncComputeTaskPool` and poll for completion. |
 
-CPU algorithms yield between bounded chunks. Async jobs retain the last
-completed compaction while the next snapshot runs. Field/configuration edits
-cancel obsolete generation and compaction resources. GPU generation with CPU
-compaction also maintains a CPU source stream. Direct drawing selects CPU
-compaction; GPU compaction uses multi-draw or individual indirect commands.
-`CornDrawMode::Cpu { run_async }` selects CPU compaction and direct drawing;
+`CornDrawMode::Cpu { block }` selects CPU compaction and direct drawing; `block`
+controls whether to wait for the compaction task each frame. Async compaction
+retains its last completed result while the next snapshot runs.
 `CornDrawMode::Gpu { multi_draw }` selects GPU compaction and indirect drawing.
-`Auto` resolves a supported path. Unsupported GPU capabilities fall back to CPU.
+`Auto` selects a supported path. GPU generation with CPU drawing uses asynchronous
+readbacks of the generated source.
 
-### CPU field algorithms
+## CPU field algorithms
 
-`CornField` and `FieldDesc` retain their current schema. Algorithms consume a
-`LoadedFieldDescView`, borrowing resolved assets, or an immutable `LoadedFieldDesc`
-snapshot for background work. Extraction calls `FieldDesc::clone_loaded` while
-main-world assets are accessible and retains the snapshot until the field changes.
-Cloning that snapshot shares an `Arc`; camera movement and procedural generation
-do not copy its assets. Bounds queries use a borrowed view without copying assets.
-Generation output is also shared between CPU compaction and deferred GPU uploads.
+Algorithms consume a borrowed `LoadedFieldDescView` or an owned `LoadedFieldDesc`
+snapshot for background work. Use `LoadedFieldDescView::try_new` for descriptions
+without asset dependencies, or `FieldDesc::as_loaded_view(&images)` to resolve them.
+Call `approx_instances()` to validate descriptions and capacity before generation.
+`generate_instances` takes the loaded view by value and returns a `Vec<CornData>`.
 
-The algorithm modules separate these responsibilities:
-
-- `generate`: `FieldBase` supplies centered rectangular and hexagonal grids,
-  hexagonal rings, singleton/empty layouts, and seeded random circles/squares.
-  `FieldShape` filters these sites before jitter; `PathCarver` filters the jittered
-  positions, with bilinear image sampling and configurable carve/keep colors.
-  `generate_instances` accepts a loaded view and selects these behaviors from it.
-- `bounds`: conservative model bounds including signed scale ranges and jitter.
-  `LoadedFieldDescView::approx_instances` checks the base count against the instance
-  limit before generation allocates storage.
-- `compact`: configurable stable scatter via `compact_by`, with visibility and LOD
-  selection in `compact_with`. Rendering caches `CompactionSettings` on changes.
-
-For example, base iteration and shape filtering can be composed directly:
+`FieldBase` supplies grids, hexagonal rings, singleton/empty layouts, and seeded
+random circles/squares. `ShapeCarver` filters base positions before jitter;
+`PathCarver` filters jittered positions, with bilinear image sampling and
+configurable carve/keep colors. These can also be composed directly:
 
 ```rust
 use bevy::prelude::*;
-use corn_game_rendering::algorithms::generate::{FieldBase, FieldShape, PathCarver};
+use corn_game_rendering::algorithms::generate::{FieldBase, ShapeCarver};
 
-let base = FieldBase::new_hexrect(&Vec2::splat(10.), 1.);
-let shape = FieldShape::Circle(10.);
-let carver = PathCarver::None;
+let base = FieldBase::new_hexrect(&Vec2::splat(10.0), 1.0);
+let shape = ShapeCarver::Circle(10.0);
 let sites: Vec<Vec2> = base.into_iter()
-    .filter(|point| shape.contains(point) && !carver.should_carve(point))
+    .filter(|point| shape.contains(point))
     .collect();
 assert!(!sites.is_empty());
 ```
 
-The GPU uniform translates the base's centered origin, spacing, and checkerboard
-dimensions into the existing shader's alternating row representation. CPU generation
-and the current shader use different randomization and UUID conventions; integration
-tests validate each backend against its own reference until the shaders are updated.
-
-The current `FieldDesc` adapter still selects a rectangle without carving. When
-asset handles are added, resolve them in `as_loaded_view`, returning `None` until
-all CPU asset data is available. Add dependency modification/removal events to
-extraction and bounds invalidation, rebuild the owned snapshot and prepared masks
-on those events, and select shape/carver parameters in the adapter. Pending fields
-are retried and obsolete render tasks are discarded. The current GPU uniform adapter
-only represents the existing rectangular field shapes; new shapes/carvers must use
-CPU generation until corresponding shaders are implemented. No shader changes are
-part of this algorithm refactor.
+Bounds are conservative over signed scales and jitter. Compaction provides stable
+scatter through `compact_by` and visibility/LOD selection through `compact_with`.
+CPU algorithms yield between bounded chunks. GPU generation currently supports
+rectangular grid bases without carving; other descriptions fall back to CPU.
+CPU and GPU generation use separate randomization conventions, so integration
+tests compare each backend with its own reference.
 
 ## Validation
 
@@ -195,22 +174,22 @@ part of this algorithm refactor.
 cargo check --all-targets
 cargo test --all-targets
 cargo test --doc
-# Headless integration tests; a Vulkan software adapter is sufficient:
-cargo test --test gpu -- --ignored --nocapture --test-threads=1
+# Headless tests; a Vulkan software adapter is sufficient:
+cargo test --lib -- --ignored --test-threads=1
+cargo test --test gpu -- --ignored --test-threads=1
 ```
 
 CPU tests cover deterministic generation, bounds, cutoffs, stable compaction,
-cooperative yielding, shader layouts, and compute WESL compilation/Naga validation. GPU tests compile
-the draw shader with the complete Bevy PBR imports.
-Headless tests compare GPU source data, indirect arguments, stable compaction,
-and rendered pixels against CPU results, including runtime backend changes,
-multiple cameras, invalid-asset recovery, resource cleanup, and scan boundaries.
-Regressions also cover PBR/corn phase ownership, known frustum selections, every
-loaded GLTF LOD, and the main program's 3.2-million-instance scene. The main-scene
-test caps raster distance at 48 meters to keep software Vulkan practical while
-checking the complete source buffer and compaction hierarchy.
+cooperative yielding, shader layouts, and actual compute WESL compilation/Naga
+validation. Module-private extraction and compaction tests live beside their
+implementations. GPU tests compile draw variants with the complete PBR imports,
+compare source/output buffers and indirect arguments, and check rendered pixels.
+They cover backend changes, shared main-camera culling, invalid-asset recovery,
+resource cleanup, scan boundaries, retained PBR/corn phase ownership, loaded GLTF
+LODs, and the main program's million-instance scene. Main-scene raster distance
+is capped for software Vulkan while retaining the complete source and scans.
 
 Enable `CornRenderSettings.performance_logging` for compute-pass diagnostics;
 `CornDiagnosticsPlugin` displays them. Disable dynamic linking for portable
-static builds or wasm. The native Cranelift configuration can be overridden
-with `CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm`.
+static builds or wasm. Override the native Cranelift configuration with
+`CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm` when needed.

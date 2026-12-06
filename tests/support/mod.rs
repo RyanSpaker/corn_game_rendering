@@ -10,14 +10,19 @@ use corn_game_rendering::{
 pub async fn generate_field(field: &CornField) -> Result<Vec<CornData>, CornFieldError> {
     match field {
         CornField::Manual(instances) => Ok(instances.clone()),
-        CornField::Generated(desc) => generate_instances(&LoadedFieldDescView::new(desc)).await,
+        CornField::Generated(desc) => {
+            let view =
+                LoadedFieldDescView::try_new(desc).ok_or(CornFieldError::FailedToLoadFieldDesc)?;
+            view.approx_instances()?;
+            Ok(generate_instances(view).await)
+        }
     }
 }
 
 /// Reference for the unchanged generate.wesl ABI. CPU randomization is now a
 /// separate algorithm, so GPU results must not be compared to CPU generation.
 pub fn shader_instances(desc: &FieldDesc) -> Vec<CornData> {
-    let uniform = GenerationUniform::new(desc);
+    let uniform = GenerationUniform::new(&LoadedFieldDescView::try_new(desc).unwrap()).unwrap();
     let columns = uniform.dimensions.x;
     let odd_columns = uniform.dimensions.y;
     let hex = matches!(desc.spacing, FieldSpacing::Hex(_));

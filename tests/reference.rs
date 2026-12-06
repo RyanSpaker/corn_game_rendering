@@ -19,7 +19,7 @@ use support::generate_field as generate_instances_async;
 fn field(columns: u32, rows: u32) -> CornField {
     let half = Vec2::new((columns - 1) as f32, (rows - 1) as f32) * 0.5;
     CornField::Generated(FieldDesc {
-        half_extents: half,
+        shape: FieldShape::Rectangular(half),
         center: Vec3::new(half.x, 0., half.y),
         spacing: FieldSpacing::Rect(Vec2::ONE),
         ..default()
@@ -39,7 +39,7 @@ fn layouts_and_seed_are_deterministic() {
     assert_eq!(rectangle.len(), 6);
     assert_eq!(rectangle[3].offset, Vec3::Z);
     let mut f = CornField::Generated(FieldDesc {
-        half_extents: Vec2::new(1.25, 0.45),
+        shape: FieldShape::Rectangular(Vec2::new(1.25, 0.45)),
         center: Vec3::new(1.25, 0., 0.45),
         spacing: FieldSpacing::Hex(1.),
         ..default()
@@ -56,7 +56,7 @@ fn layouts_and_seed_are_deterministic() {
     desc.seed = 18;
     desc.scale_range = Vec2::new(0.5, 2.);
     for (i, instance) in generate_instances(&f).unwrap().iter().enumerate() {
-        assert_eq!(instance.uuid, 0);
+        assert_eq!(instance.uuid, i as u32);
         assert_eq!(instance.enabled, 1);
         assert!((0.5..=2.).contains(&instance.scale));
         assert!((instance.rotation.length() - 1.).abs() < 1e-5);
@@ -67,11 +67,12 @@ fn layouts_and_seed_are_deterministic() {
 #[test]
 fn rectangular_axes_hex_short_rows_and_infinite_spacing() {
     assert_eq!(
-        LoadedFieldDescView::new(&FieldDesc {
-            half_extents: Vec2::new(1., 3.),
+        LoadedFieldDescView::try_new(&FieldDesc {
+            shape: FieldShape::Rectangular(Vec2::new(1., 3.)),
             spacing: FieldSpacing::Rect(Vec2::ONE),
             ..default()
         })
+        .unwrap()
         .approx_instances()
         .unwrap(),
         21
@@ -80,7 +81,7 @@ fn rectangular_axes_hex_short_rows_and_infinite_spacing() {
         unreachable!()
     };
     desc.spacing = FieldSpacing::Hex(1.);
-    let hex = generate_instances(&CornField::Generated(desc)).unwrap();
+    let hex = generate_instances(&CornField::Generated(desc.clone())).unwrap();
     assert_eq!(hex.len(), 5); // three even-row and two odd-row positions
     desc.spacing = FieldSpacing::Hex(f32::INFINITY);
     desc.center = Vec3::new(5., 2., -4.);
@@ -89,13 +90,13 @@ fn rectangular_axes_hex_short_rows_and_infinite_spacing() {
         FieldSpacing::Hex(f32::INFINITY),
     ] {
         desc.spacing = spacing;
-        let out = generate_instances(&CornField::Generated(desc)).unwrap();
+        let out = generate_instances(&CornField::Generated(desc.clone())).unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].offset, desc.center);
     }
     desc.spacing = FieldSpacing::Rect(Vec2::new(f32::INFINITY, 0.5));
     assert_eq!(
-        generate_instances(&CornField::Generated(desc))
+        generate_instances(&CornField::Generated(desc.clone()))
             .unwrap()
             .len(),
         3
@@ -110,7 +111,7 @@ fn validation_empty_manual_and_overflow() {
     );
     assert_eq!(
         CornField::Generated(FieldDesc {
-            half_extents: Vec2::splat(f32::MAX),
+            shape: FieldShape::Rectangular(Vec2::splat(f32::MAX)),
             spacing: FieldSpacing::Hex(1.),
             ..default()
         })
@@ -135,20 +136,22 @@ fn validation_empty_manual_and_overflow() {
             ..default()
         },
         FieldDesc {
-            half_extents: Vec2::NEG_ONE,
+            shape: FieldShape::Rectangular(Vec2::NEG_ONE),
             ..default()
         },
     ] {
         assert_eq!(
-            CornField::Generated(desc).instance_count(),
-            Err(CornFieldError::InvalidFieldDesc)
+            CornField::Generated(desc.clone()).instance_count(),
+            Err(CornFieldError::InvalidFieldDesc(
+                desc.is_valid().unwrap_err()
+            ))
         );
     }
     let CornField::Generated(mut desc) = field(4, 4) else {
         unreachable!()
     };
     desc.spacing = FieldSpacing::Hex(1.);
-    assert!(generate_instances(&CornField::Generated(desc)).is_ok());
+    assert!(generate_instances(&CornField::Generated(desc.clone())).is_ok());
     let manual = CornField::Manual(vec![CornData {
         offset: Vec3::ONE,
         scale: 2.,
@@ -297,10 +300,10 @@ fn layouts_match_gpu_struct_sizes_and_pipeline_validation() {
     // Generation/transfer policy no longer constrains field geometry.
     let config = CornPipelineConfig {
         generator: CornGenerator::PreGenerated,
-        generation_backend: GenerationBackend::Cpu,
+        generation_backend: GenerationBackend::CpuBlocking,
         draw_mode: CornDrawMode::Gpu { multi_draw: true },
     };
-    assert_eq!(config.generation_backend, GenerationBackend::Cpu);
+    assert_eq!(config.generation_backend, GenerationBackend::CpuBlocking);
 }
 
 #[test]

@@ -11,15 +11,15 @@ use corn_game_rendering::{
         MAX_CORN_INSTANCES,
         bounds::generated_bounds,
         compact::compact_by,
-        generate::{FieldBase, FieldShape, PathCarver, SQRT_3_OVER_2, generate_instances},
+        generate::{FieldBase, PathCarver, SQRT_3_OVER_2, ShapeCarver, generate_instances},
     },
     asset::{CornAsset, CornLOD},
-    field::{FieldDesc, FieldSpacing, LoadedFieldDescView},
+    field::{FieldDesc, FieldShape, FieldSpacing, LoadedFieldDescView},
     uniforms::{CornData, GenerationUniform},
 };
 fn desc(spacing: FieldSpacing) -> FieldDesc {
     FieldDesc {
-        half_extents: Vec2::splat(3.),
+        shape: FieldShape::Rectangular(Vec2::splat(3.)),
         spacing,
         ..default()
     }
@@ -42,11 +42,11 @@ fn grid_iterators_match_counts_and_center_the_fitted_grid() {
             FieldSpacing::Rect(Vec2::INFINITY),
         ] {
             let desc = FieldDesc {
-                half_extents,
+                shape: FieldShape::Rectangular(half_extents),
                 spacing,
                 ..default()
             };
-            let view = LoadedFieldDescView::new(&desc);
+            let view = LoadedFieldDescView::try_new(&desc).unwrap();
             let base = FieldBase::from_field(&view);
             let count = base.instance_count() as usize;
             let bounds = base.half_extents();
@@ -129,10 +129,12 @@ fn random_bases_are_seeded_bounded_and_have_the_requested_count() {
 
 #[test]
 fn shape_and_image_carver_use_the_new_predicates() {
-    assert!(FieldShape::None.contains(&Vec2::splat(100.)));
-    assert!(FieldShape::Circle(2.).contains(&Vec2::new(0., 2.)));
-    assert!(!FieldShape::Circle(2.).contains(&Vec2::new(2., 2.)));
-    assert!(!PathCarver::None.should_carve(&Vec2::ZERO));
+    assert!(ShapeCarver::None.contains(&Vec2::splat(100.)));
+    assert!(ShapeCarver::Circle(2.).contains(&Vec2::new(0., 2.)));
+    assert!(!ShapeCarver::Circle(2.).contains(&Vec2::new(2., 2.)));
+    let desc = desc(FieldSpacing::Rect(Vec2::ONE));
+    let mut view = LoadedFieldDescView::try_new(&desc).unwrap();
+    assert!(!PathCarver::None.should_carve(&view, &Vec2::ZERO));
     let image = Image::new(
         Extent3d {
             width: 2,
@@ -146,18 +148,18 @@ fn shape_and_image_carver_use_the_new_predicates() {
         TextureFormat::Rgba8Unorm,
         RenderAssetUsages::MAIN_WORLD,
     );
+    view.carve_image = Some(&image);
     for carve_outside in [false, true] {
         let mask = PathCarver::Image {
-            image: &image,
             origin: Vec2::new(3., 5.),
             pixels_per_unit: Vec2::new(2., 1.),
             carve_on: Color::WHITE,
             keep_on: Color::BLACK,
             carve_outside,
         };
-        assert!(!mask.should_carve(&Vec2::new(3.125, 5.5)));
-        assert!(mask.should_carve(&Vec2::new(3.375, 5.5)));
-        assert_eq!(mask.should_carve(&Vec2::splat(100.)), carve_outside);
+        assert!(!mask.should_carve(&view, &Vec2::new(3.125, 5.5)));
+        assert!(mask.should_carve(&view, &Vec2::new(3.375, 5.5)));
+        assert_eq!(mask.should_carve(&view, &Vec2::splat(100.)), carve_outside);
     }
 }
 
@@ -180,13 +182,13 @@ fn generation_yields_and_bounds_cover_signed_scales_and_jitter() {
                 scale_range: Vec2::new(-2., 1.),
                 ..desc(spacing)
             };
-            let view = LoadedFieldDescView::new(&desc);
+            let view = LoadedFieldDescView::try_new(&desc).unwrap();
             let bounds = generated_bounds(&view, &model).unwrap();
-            let mut job = Box::pin(generate_instances(&view));
+            let mut job = Box::pin(generate_instances(view));
             if view.approx_instances().unwrap() > 2048 {
                 assert!(check_ready(&mut job).is_none());
             }
-            let output = block_on(job).unwrap();
+            let output = block_on(job);
             assert_eq!(output.len(), view.approx_instances().unwrap() as usize);
             for instance in output {
                 let extent = Vec3::new(model.radius, 2., model.radius) * instance.scale.abs();
@@ -221,24 +223,22 @@ fn generation_yields_and_bounds_cover_signed_scales_and_jitter() {
 #[test]
 fn loaded_count_enforces_the_instance_limit_before_generation() {
     let desc = FieldDesc {
-        half_extents: Vec2::splat(2047.5),
+        shape: FieldShape::Rectangular(Vec2::splat(2047.5)),
         ..desc(FieldSpacing::Rect(Vec2::ONE))
     };
     assert_eq!(
-        LoadedFieldDescView::new(&desc).approx_instances(),
+        LoadedFieldDescView::try_new(&desc)
+            .unwrap()
+            .approx_instances(),
         Ok(MAX_CORN_INSTANCES)
     );
     for half_extents in [Vec2::splat(2048.), Vec2::splat(f32::MAX)] {
         let desc = FieldDesc {
-            half_extents,
-            ..desc
+            shape: FieldShape::Rectangular(half_extents),
+            ..desc.clone()
         };
-        let view = LoadedFieldDescView::new(&desc);
+        let view = LoadedFieldDescView::try_new(&desc).unwrap();
         assert_eq!(view.approx_instances(), Err(CornFieldError::CountOverflow));
-        assert_eq!(
-            block_on(generate_instances(&view)),
-            Err(CornFieldError::CountOverflow)
-        );
     }
 }
 
@@ -296,14 +296,15 @@ fn generation_uniform_encodes_the_new_base_for_the_existing_shader() {
         ),
     ] {
         let desc = FieldDesc {
-            half_extents: half,
+            shape: FieldShape::Rectangular(half),
             spacing,
             center: Vec3::new(7., 2., -6.),
             seed: 42,
             scale_range: Vec2::new(-2., 3.),
             ..default()
         };
-        let uniform = GenerationUniform::new(&desc);
+        let uniform =
+            GenerationUniform::new(&LoadedFieldDescView::try_new(&desc).unwrap()).unwrap();
         assert_eq!(uniform.dimensions, expected_dimensions.extend(42));
         assert_eq!(uniform.spacing_jitter.xy(), expected_spacing);
         assert_eq!(uniform.scale_range.xy(), desc.scale_range);
@@ -311,7 +312,7 @@ fn generation_uniform_encodes_the_new_base_for_the_existing_shader() {
             uniform.origin.truncate(),
             desc.center + Vec3::new(origin.x, 0., origin.y)
         );
-        let sites: Vec<_> = FieldBase::from_field(&LoadedFieldDescView::new(&desc))
+        let sites: Vec<_> = FieldBase::from_field(&LoadedFieldDescView::try_new(&desc).unwrap())
             .into_iter()
             .collect();
         let gpu = support::shader_instances(&desc);
@@ -321,10 +322,12 @@ fn generation_uniform_encodes_the_new_base_for_the_existing_shader() {
                 (instance.offset - desc.center - Vec3::new(site.x, 0., site.y)).length() < 1e-5
             );
         }
-        let jittered = GenerationUniform::new(&FieldDesc {
+        let jittered_desc = FieldDesc {
             jitter: -0.75,
             ..desc
-        });
+        };
+        let jittered =
+            GenerationUniform::new(&LoadedFieldDescView::try_new(&jittered_desc).unwrap()).unwrap();
         assert_eq!(jittered.spacing_jitter.z, -0.75);
     }
 }
@@ -359,29 +362,26 @@ fn custom_compaction_is_stable_and_ignores_invalid_lod_votes() {
 }
 
 #[test]
-fn loaded_snapshot_clones_share_data_and_outlive_asset_borrows() {
+fn loaded_snapshots_outlive_asset_borrows() {
     let desc = desc(FieldSpacing::Rect(Vec2::ONE));
     let owned = {
         let images = Assets::<Image>::default();
-        let meshes = Assets::<Mesh>::default();
-        desc.clone_loaded(&images, &meshes).unwrap()
+        desc.clone_loaded(&images).unwrap()
     };
     let cloned = owned.clone();
-    assert!(std::ptr::eq(owned.field(), cloned.field()));
+    assert_eq!(owned.field, cloned.field);
     let expected =
-        block_on(corn_game_rendering::algorithms::generate::generate_instances(&owned.as_view()))
-            .unwrap();
+        block_on(corn_game_rendering::algorithms::generate::generate_instances(owned.as_view()));
     drop(owned);
     assert_eq!(
         expected,
-        block_on(corn_game_rendering::algorithms::generate::generate_instances(&cloned.as_view()))
-            .unwrap()
+        block_on(corn_game_rendering::algorithms::generate::generate_instances(cloned.as_view()))
     );
 }
 
 #[test]
 fn deferred_uploads_share_instance_storage_and_report_bytes() {
-    use corn_game_rendering::util::resource_allocator::{BufferData, SharedBufferData};
+    use corn_game_rendering::resource_allocator::{BufferData, SharedBufferData};
     use std::sync::Arc;
     let instances = Arc::new(vec![CornData::default(); 3]);
     let upload = SharedBufferData(Arc::clone(&instances));

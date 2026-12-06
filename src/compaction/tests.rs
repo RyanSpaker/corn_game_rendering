@@ -1,6 +1,12 @@
-use corn_game_rendering::{compaction::CornMainCamera, *};
+use super::*;
 use bevy::{
-    core_pipeline::Core3d, ecs::system::RunSystemOnce, prelude::*, render::{camera::ExtractedCamera, sync_world::MainEntity, view::{ExtractedView, RetainedViewEntity}},
+    core_pipeline::Core3d,
+    ecs::system::RunSystemOnce,
+    render::{
+        camera::ExtractedCamera,
+        sync_world::MainEntity,
+        view::{ExtractedView, RetainedViewEntity},
+    },
 };
 
 fn camera(world: &mut World, order: isize, position: Vec3, clip: Option<Mat4>) -> Entity {
@@ -240,7 +246,10 @@ fn read(world: &World, buffer: &bevy::render::render_resource::Buffer) -> Vec<u8
 #[test]
 #[ignore = "requires a Vulkan adapter"]
 fn gpu_prepass_matches_cpu_across_scan_boundaries_and_runs_once_per_frame() {
-    use bevy::render::renderer::{FlushCommands, PendingCommandBuffers};
+    use bevy::render::{
+        render_resource::*,
+        renderer::{FlushCommands, PendingCommandBuffers},
+    };
     let mut app = gpu_app();
     let material = CornMaterial {
         lod_distances: vec![5., 15.],

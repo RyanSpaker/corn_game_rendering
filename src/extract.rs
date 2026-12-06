@@ -108,7 +108,7 @@ fn remove_field_resources(mut world: DeferredWorld, context: HookContext) {
     world
         .resource_mut::<CornResourceAllocator>()
         .deallocate_instances(context.entity);
-    world.commands().entity(context.entity).remove::<(
+    world.commands().entity(context.entity).try_remove::<(
         CpuGeneration,
         GpuGeneration,
         CpuCompaction,
@@ -761,3 +761,6 @@ pub fn install(app: &mut App) {
             ),
         );
 }
+
+#[cfg(test)]
+mod tests;

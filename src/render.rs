@@ -207,7 +207,15 @@ fn queue_corn_draws(
         for &main_entity in dirty_specializations.iter_to_dequeue(
             view.retained_view_entity, 
             render_visible_mesh_entities
-        ){opaque_phase.remove(main_entity);}
+        ) {
+            // DirtySpecializations contains changes for every renderer sharing
+            // this phase. Remove only entries owned by the corn draw command.
+            if opaque_phase.non_mesh_items.iter().any(|((key, _), bin)| {
+                key.draw_function == draw_function && bin.entities.contains_key(&main_entity)
+            }) {
+                opaque_phase.remove(main_entity);
+            }
+        }
 
         // Fetch the pending mesh material queues for this view.
         let view_pending_queue = pending_corn_queues.get_mut(&view.retained_view_entity)
@@ -422,6 +430,10 @@ pub fn install(app: &mut App){
         .add_render_command::<Opaque3d, DrawCorn>()
         .add_systems(Render, (
             specialize_corn_draws.in_set(RenderSystems::Specialize),
-            queue_corn_draws.in_set(RenderSystems::Queue)
+            // PBR also dequeues globally dirty entities, including corn fields.
+            // Restore our changed entries after its retained queue has run.
+            queue_corn_draws
+                .in_set(RenderSystems::QueueMeshes)
+                .after(bevy::pbr::queue_material_meshes)
         ));
 }

@@ -674,3 +674,6 @@ pub fn install(app: &mut App) {
                 .after(GpuGeneration::generate_prepass),
         );
 }
+
+#[cfg(test)]
+mod tests;

@@ -204,9 +204,8 @@ pub struct LoadedFieldDescView<'a> {
     pub carve_image: Option<&'a Image>,
 }
 impl FieldDesc {
-    /// Resolve dependencies before extraction. Today descriptions have no handles,
-    /// so this always succeeds. Future handles must be looked up here with `?`;
-    /// an unavailable asset is pending, not an invalid field.
+    /// Resolve image dependencies before extraction. An unavailable image is
+    /// pending, not an invalid field.
     pub fn as_loaded_view<'a>(
         &'a self,
         images: &'a Assets<Image>,
@@ -261,9 +260,8 @@ impl<'a> LoadedFieldDescView<'a> {
     }
 }
 
-/// Immutable, shared task input. Cloning this type only increments an Arc count.
-/// Replace the snapshot on change; never mutate a description independently of
-/// its resolved assets. Cache derived carvers alongside it when handles arrive.
+/// Owned task input, including a snapshot of any resolved carving image.
+/// Replace the snapshot when its description or dependencies change.
 #[derive(Debug, Clone, Component)]
 pub struct LoadedFieldDesc{
     pub field: FieldDesc,

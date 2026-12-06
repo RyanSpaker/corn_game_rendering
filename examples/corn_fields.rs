@@ -24,7 +24,6 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut models: ResMut<Assets<CornAsset>>,
-    mut configs: ResMut<Assets<CornPipelineConfig>>,
     mut materials: ResMut<Assets<CornMaterial>>,
 ) {
     let model = CornModel(support::model(&mut meshes, &mut models));
@@ -41,16 +40,16 @@ fn setup(
             Name::new(format!("{spacing:?} field")),
             Transform::from_translation(Vec3::new(x, 0., -32.)),
             CornField::Generated(FieldDesc {
-                half_extents: Vec2::ONE * 32.,
+                shape: FieldShape::Rectangular(Vec2::ONE * 32.),
                 spacing,
                 ..Default::default()
             }),
             model.clone(),
             material.clone(),
-            CornPipeline(configs.add(CornPipelineConfig {
+            CornPipelineConfig {
                 generator: CornGenerator::PreGenerated,
                 ..Default::default()
-            })),
+            },
         ));
     }
     commands.spawn((
@@ -69,13 +68,14 @@ fn setup(
         Transform::from_xyz(0., 0., 20.),
         model,
         material,
-        CornPipeline(configs.add(CornPipelineConfig::default())),
+        CornPipelineConfig::default(),
     ));
     commands.spawn((
         DirectionalLight::default(),
         Transform::default().looking_to(Vec3::new(1., -1., -1.), Vec3::Y),
     ));
     commands.spawn((
+        CornMainCamera,
         Camera3d::default(),
         Transform::from_xyz(0., 8., 35.).looking_at(Vec3::ZERO, Vec3::Y),
         FreeCamera::default(),
@@ -86,23 +86,21 @@ fn setup(
 }
 fn controls(
     keys: Res<ButtonInput<KeyCode>>,
-    mut configs: ResMut<Assets<CornPipelineConfig>>,
     mut materials: ResMut<Assets<CornMaterial>>,
+    mut configs: Query<&mut CornPipelineConfig>,
 ) {
     if keys.just_pressed(KeyCode::KeyC) {
-        for (_, config) in configs.iter_mut() {
+        for mut config in &mut configs {
             let (generation, draw) = match config.draw_mode {
                 CornDrawMode::Auto | CornDrawMode::Gpu { .. } => (
-                    GenerationBackend::Cpu,
-                    CornDrawMode::Cpu { run_async: false },
+                    GenerationBackend::CpuBlocking,
+                    CornDrawMode::Cpu { block: true },
                 ),
-                CornDrawMode::Cpu { run_async: false } => (
+                CornDrawMode::Cpu { block: true } => (
                     GenerationBackend::CpuAsync,
-                    CornDrawMode::Cpu { run_async: true },
+                    CornDrawMode::Cpu { block: false },
                 ),
-                CornDrawMode::Cpu { run_async: true } => {
-                    (GenerationBackend::Auto, CornDrawMode::Auto)
-                }
+                CornDrawMode::Cpu { block: false } => (GenerationBackend::Auto, CornDrawMode::Auto),
             };
             config.generation_backend = generation;
             config.draw_mode = draw;
