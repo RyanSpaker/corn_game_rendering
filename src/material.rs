@@ -35,6 +35,8 @@ pub struct CornMaterial {
     pub max_distance: f32,
     /// Whether to frustum cull the corn instances
     pub frustum_culling: bool,
+    /// Cast shadows using the main camera's compacted instances and LODs.
+    pub cast_shadows: bool,
     /// Visually distinct LOD groups
     pub debug_lod_colors: bool,
     /// Visually distinct instance index
@@ -49,6 +51,7 @@ impl Default for CornMaterial {
             lod_distances: vec![5., 20., 40., 80., 160., 500., 1000.],
             max_distance: f32::INFINITY,
             frustum_culling: true,
+            cast_shadows: false,
             debug_lod_colors: false,
             wireframe: false,
             debug_instance_colors: false,
@@ -106,6 +109,7 @@ impl RenderAsset for PreparedCornMaterial {
             debug_lod_colors,
             wireframe,
             debug_instance_colors,
+            ..
         } = source_asset;
         lod_distances.sort_by(f32::total_cmp);
         lod_distances.push(max_distance);

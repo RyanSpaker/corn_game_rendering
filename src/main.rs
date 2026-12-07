@@ -74,6 +74,7 @@ fn setup(
             ..Default::default()
         },
         CornMaterialHandle(corn_mats.add(CornMaterial {
+            cast_shadows: false,
             color: GREEN.into(),
             lod_distances: vec![5.0, 10.0, 20.0, 100.0, 500.0],
             max_distance: 1000.0,

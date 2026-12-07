@@ -640,6 +640,220 @@ fn indirect_draws_render_large_late_lods() {
 
 #[test]
 #[ignore = "requires a Vulkan adapter"]
+fn corn_casts_shadows_with_main_camera_compaction() {
+    use bevy::{
+        light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, PointLightShadowMap},
+        pbr::{LightEntity, Shadow},
+        render::render_phase::ViewBinnedRenderPhases,
+    };
+
+    let mut app = app();
+    let cameras = cameras(&mut app);
+    app.world_mut().despawn(cameras[1]);
+    let camera = cameras[0];
+    app.world_mut()
+        .resource_mut::<DirectionalLightShadowMap>()
+        .size = 256;
+    app.world_mut().resource_mut::<PointLightShadowMap>().size = 256;
+    app.world_mut()
+        .resource_mut::<GlobalAmbientLight>()
+        .brightness = 0.;
+    let (field, material, _) = spawn_field(&mut app);
+    app.world_mut().entity_mut(field).insert(CornField::Manual(
+        [-2., 0., 2.]
+            .into_iter()
+            .enumerate()
+            .map(|(uuid, x)| CornData {
+                offset: Vec3::new(x, 0., 0.),
+                scale: 1.,
+                rotation: Vec2::Y,
+                enabled: 1,
+                uuid: uuid as u32,
+            })
+            .collect(),
+    ));
+    let floor_mesh = app
+        .world_mut()
+        .resource_mut::<Assets<Mesh>>()
+        .add(Plane3d::default().mesh().size(30., 30.));
+    let floor_material = app
+        .world_mut()
+        .resource_mut::<Assets<StandardMaterial>>()
+        .add(StandardMaterial {
+            base_color: Color::WHITE,
+            perceptual_roughness: 1.,
+            ..default()
+        });
+    let floor = app
+        .world_mut()
+        .spawn((
+            Mesh3d(floor_mesh),
+            MeshMaterial3d(floor_material),
+            bevy::render::batching::NoAutomaticBatching,
+            Transform::from_xyz(0., -1.05, 0.),
+        ))
+        .id();
+
+    for light_kind in 0..3 {
+        let transform = Transform::from_xyz(5., 8., 5.).looking_at(Vec3::ZERO, Vec3::Y);
+        let light = match light_kind {
+            0 => app
+                .world_mut()
+                .spawn((
+                    DirectionalLight {
+                        illuminance: 20_000.,
+                        shadow_maps_enabled: true,
+                        ..default()
+                    },
+                    CascadeShadowConfigBuilder {
+                        num_cascades: 1,
+                        maximum_distance: 50.,
+                        ..default()
+                    }
+                    .build(),
+                    transform,
+                ))
+                .id(),
+            1 => app
+                .world_mut()
+                .spawn((
+                    SpotLight {
+                        intensity: 2_000_000.,
+                        range: 50.,
+                        shadow_maps_enabled: true,
+                        ..default()
+                    },
+                    transform,
+                ))
+                .id(),
+            _ => app
+                .world_mut()
+                .spawn((
+                    PointLight {
+                        intensity: 2_000_000.,
+                        range: 50.,
+                        shadow_maps_enabled: true,
+                        ..default()
+                    },
+                    transform,
+                ))
+                .id(),
+        };
+        // Exercise both compaction/draw backends against the same shadow command.
+        app.world_mut()
+            .get_mut::<CornPipelineConfig>(field)
+            .unwrap()
+            .draw_mode = if light_kind == 1 {
+            CornDrawMode::Cpu { block: true }
+        } else {
+            CornDrawMode::Gpu { multi_draw: false }
+        };
+        wait_ready(&mut app, field);
+        let unshadowed = read_pixels(&app, camera);
+        app.world_mut()
+            .resource_mut::<Assets<CornMaterial>>()
+            .get_mut(&material)
+            .unwrap()
+            .cast_shadows = true;
+        wait_ready(&mut app, field);
+        let shadowed = read_pixels(&app, camera);
+        assert!(
+            shadowed
+                .iter()
+                .zip(&unshadowed)
+                .filter(|(a, b)| **a < b.saturating_sub(5))
+                .count()
+                > 5,
+            "light kind {light_kind} must cast visible corn shadows onto the floor"
+        );
+
+        let world = app.sub_app(RenderApp).world();
+        let field_main = bevy::render::sync_world::MainEntity::from(field);
+        let floor_main = bevy::render::sync_world::MainEntity::from(floor);
+        let phases = world.resource::<ViewBinnedRenderPhases<Shadow>>();
+        let views: Vec<_> = world
+            .iter_entities()
+            .filter(|entity| entity.contains::<LightEntity>())
+            .filter_map(|entity| entity.get::<ExtractedView>())
+            .collect();
+        assert_eq!(views.len(), if light_kind == 2 { 6 } else { 1 });
+        for view in &views {
+            let phase = &phases[&view.retained_view_entity];
+            assert_eq!(
+                phase
+                    .non_mesh_items
+                    .values()
+                    .filter(|bin| bin.entities.contains_key(&field_main))
+                    .count(),
+                1
+            );
+        }
+        assert!(phases.values().any(|phase| {
+            phase
+                .unbatchable_meshes
+                .values()
+                .any(|bin| bin.entities.contains_key(&floor_main))
+        }));
+
+        let is_queued = |app: &App| {
+            app.sub_app(RenderApp)
+                .world()
+                .resource::<ViewBinnedRenderPhases<Shadow>>()
+                .values()
+                .any(|phase| {
+                    phase.non_mesh_items.values()
+                        .any(|bin| bin.entities.contains_key(&field_main))
+                })
+        };
+        if light_kind == 0 {
+            app.world_mut().entity_mut(field).insert(Visibility::Hidden);
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!(!is_queued(&app), "hidden fields must stop casting shadows");
+            app.world_mut().entity_mut(field).insert((
+                Visibility::Visible,
+                bevy::camera::visibility::RenderLayers::layer(1),
+            ));
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!(!is_queued(&app), "light render layers must filter corn shadows");
+            app.world_mut().entity_mut(field)
+                .remove::<bevy::camera::visibility::RenderLayers>();
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!(is_queued(&app), "restored fields must cast shadows again");
+        }
+
+        app.world_mut()
+            .resource_mut::<Assets<CornMaterial>>()
+            .get_mut(&material)
+            .unwrap()
+            .cast_shadows = false;
+        wait_ready(&mut app, field);
+        let world = app.sub_app(RenderApp).world();
+        assert!(
+            world
+                .resource::<ViewBinnedRenderPhases<Shadow>>()
+                .values()
+                .all(|phase| phase
+                    .non_mesh_items
+                    .values()
+                    .all(|bin| !bin.entities.contains_key(&field_main)))
+        );
+        assert_eq!(
+            read_pixels(&app, camera),
+            unshadowed,
+            "disabling shadows must remove retained draws"
+        );
+        app.world_mut().despawn(light);
+    }
+}
+
+#[test]
+#[ignore = "requires a Vulkan adapter"]
 fn pbr_lighting_and_draw_variants() {
     let mut app = app();
     let cameras = cameras(&mut app);

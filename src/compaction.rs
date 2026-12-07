@@ -671,7 +671,9 @@ pub fn install(app: &mut App) {
             Core3d,
             GpuCompaction::culling_prepass
                 .in_set(Core3dSystems::Prepass)
-                .after(GpuGeneration::generate_prepass),
+                .after(GpuGeneration::generate_prepass)
+                .before(bevy::pbr::per_view_shadow_pass::<{ bevy::pbr::EARLY_SHADOW_PASS }>)
+                .before(bevy::pbr::shared_shadow_pass::<{ bevy::pbr::EARLY_SHADOW_PASS }>),
         );
 }
 

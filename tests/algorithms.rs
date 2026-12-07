@@ -11,11 +11,11 @@ use corn_game_rendering::{
         MAX_CORN_INSTANCES,
         bounds::generated_bounds,
         compact::compact_by,
-        generate::{FieldBase, PathCarver, SQRT_3_OVER_2, ShapeCarver, generate_instances},
+        generate::{FieldBase, PathCarver, ShapeCarver, generate_instances},
     },
     asset::{CornAsset, CornLOD},
     field::{FieldDesc, FieldShape, FieldSpacing, LoadedFieldDescView},
-    uniforms::{CornData, GenerationUniform},
+    uniforms::CornData,
 };
 fn desc(spacing: FieldSpacing) -> FieldDesc {
     FieldDesc {

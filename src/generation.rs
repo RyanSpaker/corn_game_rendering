@@ -1,6 +1,6 @@
 use bevy::{core_pipeline::{Core3d, Core3dSystems, core_3d::main_opaque_pass_3d}, material::descriptor::CachedComputePipelineId, prelude::*, render::{Render, RenderApp, RenderSystems, diagnostic::RecordDiagnostics, render_resource::{BufferUsages, ComputePassDescriptor, PipelineCache, SpecializedComputePipelines}, renderer::RenderContext}, tasks::{AsyncComputeTaskPool, Task, block_on, futures::check_ready}};
 
-use crate::{algorithms::generate::generate_instances, diagnostics::CornRenderSettings, field::{FieldCarver, FieldSpacing, LoadedFieldDesc, LoadedFieldDescView}, resource_allocator::{CornBindGroupDesc, CornBindGroupResource, CornBindgroupHandle, CornBuffer, CornBufferHandle, CornResourceAllocator}, shaders::{ComputeKey, CornLayout, CornPipelineCache}, uniforms::{CornData, GenerationUniform}};
+use crate::{algorithms::generate::generate_instances, diagnostics::CornRenderSettings, field::{FieldSpacing, LoadedFieldDesc, LoadedFieldDescView}, resource_allocator::{CornBindGroupDesc, CornBindGroupResource, CornBindgroupHandle, CornBuffer, CornBufferHandle, CornResourceAllocator}, shaders::{ComputeKey, CornLayout, CornPipelineCache}, uniforms::{CornData, GenerationUniform}};
 
 #[derive(Debug, Clone, Component)]
 pub struct GpuGeneration{

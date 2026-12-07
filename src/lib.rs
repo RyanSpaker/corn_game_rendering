@@ -16,6 +16,7 @@ pub mod mesh_binding;
 pub mod resource_allocator;
 pub mod generation;
 pub mod compaction;
+mod shadow;
 mod dev;
 
 use bevy::{prelude::*, render::diagnostic::RenderDiagnosticsPlugin};
@@ -47,6 +48,7 @@ impl Plugin for CornRenderingPlugin {
         render::install(app);
         shaders::install(app);
         mesh_binding::install(app);
+        shadow::install(app);
         dev::inspector::register(app);
     }
 }

@@ -443,6 +443,7 @@ pub fn install(app: &mut App){
     embedded_asset!(app, "shaders/cull.wesl");
     embedded_asset!(app, "shaders/scan.wesl");
     embedded_asset!(app, "shaders/draw.wesl");
+    embedded_asset!(app, "shaders/shadow.wesl");
     app.sub_app_mut(RenderApp)
         .init_resource::<SpecializedMeshPipelines<CornPipelineCache>>()
         .init_resource::<SpecializedComputePipelines<CornPipelineCache>>()

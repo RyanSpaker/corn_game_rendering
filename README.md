@@ -136,6 +136,13 @@ retains its last completed result while the next snapshot runs.
 `Auto` selects a supported path. GPU generation with CPU drawing uses asynchronous
 readbacks of the generated source.
 
+Set `CornMaterial::cast_shadows = true` to render corn into shadow maps for lights
+with shadows enabled. This is off by default. The depth-only shadow shader reuses
+the main camera's compacted instances and their selected LODs for each directional
+cascade, point-light face, and spot-light shadow view. Hidden fields and light
+render layers are respected. Instances culled by the main camera also disappear
+from shadows; this path does not perform separate shadow compaction.
+
 ## CPU field algorithms
 
 Algorithms consume a borrowed `LoadedFieldDescView` or an owned `LoadedFieldDesc`

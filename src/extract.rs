@@ -1,7 +1,7 @@
 //! Resolve changed main-world fields and install their render-world components.
 use crate::{
     CornFieldError,
-    algorithms::generate::{FieldBase, PathCarver, ShapeCarver},
+    algorithms::generate::{FieldBase, ShapeCarver},
     asset::{CornAsset, CornModel, PreparedCornAsset},
     compaction::{CpuCompaction, GpuCompaction, MainCompactionCamera, check_capacity, field_view},
     field::{CornField, FieldCarver, LoadedFieldDescView},

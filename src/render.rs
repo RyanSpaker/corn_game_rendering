@@ -270,7 +270,7 @@ type DrawCorn = (
 );
 
 /// Gets and sets the MeshEntity Bindgroup from the resource allocator and CornMeshEntityBinding component
-struct SetCornMeshBindGroup<const I: usize>;
+pub(crate) struct SetCornMeshBindGroup<const I: usize>;
 impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetCornMeshBindGroup<I> {
     type Param = SRes<CornResourceAllocator>;
     type ViewQuery = ();
@@ -345,12 +345,12 @@ pub trait CornRenderContext<'w>{
 /// Draws the CornField using the correct command and buffers
 #[derive(Debug, Default, Clone)]
 pub struct DrawCornField<D: CornRenderDecider>(PhantomData<D>);
-impl<D: CornRenderDecider> RenderCommand<Opaque3d> for DrawCornField<D> {
+impl<P: PhaseItem, D: CornRenderDecider> RenderCommand<P> for DrawCornField<D> {
     type Param = D::Param;
     type ViewQuery = D::ViewQuery;
     type ItemQuery = D::ItemQuery;
     fn render<'w>(
-        _: &Opaque3d,
+        _: &P,
         view: ROQueryItem<'w, '_, Self::ViewQuery>,
         field: Option<ROQueryItem<'w, '_, D::ItemQuery>>,
         param: SystemParamItem<'w, '_, Self::Param>,
