@@ -1,7 +1,7 @@
 - Implement `CornGenerator::ProceduralVertex` with a separate pipeline; the current draw shader only consumes prepared instances.
 - Analyze GPU resource recovery and ensure rendering works after device loss.
-- Rewrite: render.rs
 - Add Shadows, textures
-- Update to 20.1 and wesl shaders
-- Fix error spam (extract only on changes)
 - Add image carving to the corn field
+- Rewrite compaction.rs (update shader, decide how to pick views for compaction)
+- Rewrite resource allocator. Fix bindgroup -> buffer dependency wierdness, make buffer length more general
+- Rewrite extract.rs: Design it to be as general as possible, so that new features are easily implementable.

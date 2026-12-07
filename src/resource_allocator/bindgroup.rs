@@ -5,13 +5,8 @@ use super::{
 };
 use crate::{mesh_binding::CornMeshUniforms, resource_allocator::HandleManager};
 use bevy::{
-    ecs::system::SystemParam,
-    platform::collections::{HashMap, HashSet},
-    prelude::*,
-    render::{
-        mesh::{MeshMetadataFallbackBuffer, allocator::MeshAllocator},
-        render_resource::*,
-        renderer::RenderDevice,
+    ecs::system::SystemParam, platform::collections::{HashMap, HashSet}, prelude::*, render::{
+        mesh::{MeshMetadataFallbackBuffer, allocator::MeshAllocator}, render_asset::RenderAssets, render_resource::*, renderer::RenderDevice, texture::GpuImage,
     },
 };
 use std::sync::Arc;
@@ -260,18 +255,21 @@ impl CornResourceAllocator {
 /// Keep actual handles, offsets, and sizes for exact comparison of unstable bindings.
 /// Comparing only resource sizes would miss replacement with an equally sized buffer.
 #[derive(Clone)]
-struct OwnedBufferBinding {
-    buffer: Buffer,
-    offset: u64,
-    size: Option<BufferSize>,
+enum OwnedBinding {
+    Buffer{
+        buffer: Buffer,
+        offset: u64,
+        size: Option<BufferSize>,
+    },
+    Other
 }
-impl OwnedBufferBinding {
+impl OwnedBinding {
     fn matches(&self, binding: &BindingResource) -> bool {
-        match binding {
-            BindingResource::Buffer(binding) => {
-                &*self.buffer == binding.buffer
-                    && self.offset == binding.offset
-                    && self.size == binding.size
+        match (self, binding) {
+            (OwnedBinding::Buffer{buffer, offset, size}, BindingResource::Buffer(binding)) => {
+                &**buffer == binding.buffer
+                    && *offset == binding.offset
+                    && *size == binding.size
             }
             _ => false,
         }
@@ -282,7 +280,7 @@ impl OwnedBufferBinding {
 struct CornBindGroup {
     desc: CornBindGroupDesc,
     bindgroup: Option<BindGroup>,
-    bindings: Vec<OwnedBufferBinding>,
+    bindings: Vec<OwnedBinding>,
 }
 impl CornBindGroup {
     fn new(desc: CornBindGroupDesc) -> Self {
@@ -324,13 +322,14 @@ impl CornBindGroup {
         let bindings = entries
             .iter()
             .map(|entry| {
-                let BindingResource::Buffer(binding) = &entry.resource else {
-                    unreachable!("Corn bind group resources currently contain only buffers");
-                };
-                OwnedBufferBinding {
-                    buffer: binding.buffer.clone().into(),
-                    offset: binding.offset,
-                    size: binding.size,
+                match &entry.resource{
+                    BindingResource::Buffer(binding) => OwnedBinding::Buffer{
+                        buffer: binding.buffer.clone().into(),
+                        offset: binding.offset,
+                        size: binding.size,
+                    },
+                    BindingResource::TextureView(_) | BindingResource::Sampler(_) => OwnedBinding::Other,
+                    _ => unreachable!("Corn bind group resources currently contain only buffers, textureviews, and samplers")
                 }
             })
             .collect();
@@ -345,6 +344,7 @@ pub struct BindGroupAllocationResources<'w> {
     corn_mesh_uniforms: Res<'w, CornMeshUniforms>,
     mesh_allocator: Res<'w, MeshAllocator>,
     fallback_metadata: Res<'w, MeshMetadataFallbackBuffer>,
+    gpu_images: Res<'w, RenderAssets<GpuImage>>
 }
 
 #[derive(Clone)]
@@ -462,6 +462,8 @@ pub enum CornBindGroupResource {
     UnpreparedBuffer(CornBufferDesc),
     MeshUniformBuffer,
     MeshMetadataSlice(AssetId<Mesh>),
+    Texture2d(AssetId<Image>),
+    Sampler(AssetId<Image>)
 }
 impl CornBindGroupResource {
     fn get_resource<'a>(
@@ -491,7 +493,9 @@ impl CornBindGroupResource {
                         .unwrap_or(&resources.fallback_metadata.buffer)
                         .as_entire_binding(),
                 )
-            }
+            },
+            Self::Texture2d(image) => Some(resources.gpu_images.get(*image)?.texture_view.into_binding()),
+            Self::Sampler(image) => Some(resources.gpu_images.get(*image)?.sampler.into_binding())
         }
     }
 }

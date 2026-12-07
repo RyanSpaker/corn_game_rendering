@@ -23,6 +23,7 @@ fn main() -> AppExit {
 
 fn setup(
     mut commands: Commands,
+    asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut corn_mats: ResMut<Assets<CornMaterial>>,
@@ -62,8 +63,9 @@ fn setup(
     ));
     commands.spawn((
         CornField::Generated(FieldDesc {
-            shape: FieldShape::Rectangular(Vec2::ONE*500.0),
-            spacing: FieldSpacing::Hex(1.0),
+            shape: FieldShape::Rectangular(Vec2::ONE*100.0),
+            spacing: FieldSpacing::Hex(0.6),
+            path_carver: FieldCarver::Image { image: asset_server.load("maze_small.png") },
             ..default()
         }),
         CornPipelineConfig {

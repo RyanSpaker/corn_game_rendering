@@ -1,6 +1,6 @@
 use bevy::{core_pipeline::{Core3d, Core3dSystems, core_3d::main_opaque_pass_3d}, material::descriptor::CachedComputePipelineId, prelude::*, render::{Render, RenderApp, RenderSystems, diagnostic::RecordDiagnostics, render_resource::{BufferUsages, ComputePassDescriptor, PipelineCache, SpecializedComputePipelines}, renderer::RenderContext}, tasks::{AsyncComputeTaskPool, Task, block_on, futures::check_ready}};
 
-use crate::{algorithms::generate::generate_instances, diagnostics::CornRenderSettings, field::{FieldSpacing, LoadedFieldDesc, LoadedFieldDescView}, resource_allocator::{CornBindGroupDesc, CornBindGroupResource, CornBindgroupHandle, CornBuffer, CornBufferHandle, CornResourceAllocator}, shaders::{ComputeKey, CornLayout, CornPipelineCache}, uniforms::{CornData, GenerationUniform}};
+use crate::{algorithms::generate::generate_instances, diagnostics::CornRenderSettings, field::{FieldCarver, FieldSpacing, LoadedFieldDesc, LoadedFieldDescView}, resource_allocator::{CornBindGroupDesc, CornBindGroupResource, CornBindgroupHandle, CornBuffer, CornBufferHandle, CornResourceAllocator}, shaders::{ComputeKey, CornLayout, CornPipelineCache}, uniforms::{CornData, GenerationUniform}};
 
 #[derive(Debug, Clone, Component)]
 pub struct GpuGeneration{
@@ -11,6 +11,7 @@ pub struct GpuGeneration{
     pipeline: Option<CachedComputePipelineId>,
     dispatch_grid: (u32, u32),
     is_hexagonal: bool,
+    is_image_carved: bool,
     is_finished: bool
 }
 impl GpuGeneration{
@@ -22,6 +23,7 @@ impl GpuGeneration{
         entity: Entity
     ) -> Self{
         let is_hexagonal = matches!(loaded_field.field.spacing, FieldSpacing::Hex(_));
+        let carve_image = loaded_field.get_carve_image_handle();
         let data = Box::new([
             GenerationUniform::new(&loaded_field)
             .expect("CornField validated in extract prior to uniform creation")
@@ -33,13 +35,19 @@ impl GpuGeneration{
         });
         let instance_count = loaded_field.approx_instances().expect("FieldDesc validated in extract");
         let instance_buffer = allocator.queue_gpu_instances(entity, instance_count);
+        let resources = if let Some(image) = carve_image {vec![
+            (0, CornBindGroupResource::ManagedBuffer(uniform_buffer)),
+            (1, CornBindGroupResource::ManagedBuffer(instance_buffer)),
+            (2, CornBindGroupResource::Texture2d(image.id())),
+            (3, CornBindGroupResource::Sampler(image.id()))
+        ]} else {vec![
+            (0, CornBindGroupResource::ManagedBuffer(uniform_buffer)),
+            (1, CornBindGroupResource::ManagedBuffer(instance_buffer))
+        ]};
         let bindgroup = allocator.allocate_bindgroup(CornBindGroupDesc::new(
             Some("corn::generation::bindgroup"), 
-            pipeline_cache.layout(CornLayout::Generate).clone(), 
-            vec![
-                (0, CornBindGroupResource::ManagedBuffer(uniform_buffer)),
-                (1, CornBindGroupResource::ManagedBuffer(instance_buffer))
-            ]
+            pipeline_cache.layout(CornLayout::Generate{image: carve_image.is_some()}).clone(), 
+            resources
         ));
         let _ub = allocator.get_buffer_handle(&uniform_buffer).unwrap();
         let bindgroup = allocator.get_bindgroup_handle(&bindgroup).unwrap();
@@ -47,7 +55,7 @@ impl GpuGeneration{
         let dispatch_x = groups.min(dispatch_limit);
         let dispatch_y = groups.div_ceil(dispatch_x);
 
-        Self{_ub, is_hexagonal, bindgroup, is_finished: false, pipeline: None, dispatch_grid: (dispatch_x, dispatch_y)}
+        Self{_ub, is_hexagonal, is_image_carved: carve_image.is_some(), bindgroup, is_finished: false, pipeline: None, dispatch_grid: (dispatch_x, dispatch_y)}
     }
     /// Specializes the generate pipeline for the current generation work.
     pub fn queue_pipelines(
@@ -59,10 +67,11 @@ impl GpuGeneration{
         for GpuGeneration {
             pipeline, 
             is_hexagonal, 
+            is_image_carved,
             ..
         } in fields.iter_mut().map(|item| item.into_inner()){
             if pipeline.is_some() {continue;}
-            let key = ComputeKey::Generate { hexagonal: *is_hexagonal };
+            let key = ComputeKey::Generate { hexagonal: *is_hexagonal, image: *is_image_carved};
             let id = specialized_pipelines.specialize(&pipeline_cache, &corn_cache, key);
             *pipeline = Some(id);
         }

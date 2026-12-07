@@ -201,13 +201,10 @@ fn asset_event_id<A: Asset>(event: &AssetEvent<A>) -> AssetId<A> {
 }
 
 fn gpu_generation_supported(view: &LoadedFieldDescView<'_>) -> bool {
-    matches!(view.field.path_carver, FieldCarver::None)
-        && matches!(ShapeCarver::from_field(view), ShapeCarver::None)
-        && matches!(PathCarver::from_field(view), PathCarver::None)
+    matches!(ShapeCarver::from_field(view), ShapeCarver::None)
         && matches!(
             FieldBase::from_field(view),
-            FieldBase::Empty
-                | FieldBase::Singleton
+            FieldBase::Singleton
                 | FieldBase::Rect { .. }
                 | FieldBase::HexRect { .. }
         )
@@ -487,6 +484,7 @@ fn extract_fields(
             ProceduralCornField,
         )>();
         if let Err(error) = generation {
+            error!("Corn Field: {} is invalid: {}", entity, error);
             commands.entity(entity).insert(InvalidCornGeneration(error));
         }
         if let Err(error) = draw {

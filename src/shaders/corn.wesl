@@ -14,6 +14,8 @@ struct Indirect {
     first_instance: u32 
 }
 
+const TAU: f32 = 6.283185307179586;
+
 fn hash(value: u32) -> u32 {
     var x = value; x ^= x >> 16u; x *= 0x7feb352du;
     x ^= x >> 15u; x *= 0x846ca68bu; return x ^ (x >> 16u);

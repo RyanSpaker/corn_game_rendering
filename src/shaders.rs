@@ -16,6 +16,8 @@ pub enum BindingTypes {
     Uniform(bool, u64),
     StorageRW(bool, u64),
     StorageRO(bool, u64),
+    Texture2d,
+    Sampler(bool)
 }
 impl BindingTypes {
     pub fn uniform_of<T: Sized>() -> Self{
@@ -30,16 +32,14 @@ impl BindingTypes {
     
     pub fn to_entry(&self, binding: u32, visibility: ShaderStages) -> BindGroupLayoutEntry {
         let (has_dynamic_offset, min_binding_size) = match self {
-            Self::Uniform(hdo, mbs) | Self::StorageRO(hdo, mbs) | Self::StorageRW(hdo, mbs) => {
-                (
-                    *hdo,
-                    if *mbs == 0 {
-                        None
-                    } else {
-                        BufferSize::new(*mbs)
-                    },
-                )
-            }
+            Self::Uniform(hdo, mbs) | 
+            Self::StorageRO(hdo, mbs) | 
+            Self::StorageRW(hdo, mbs) => (
+                *hdo,
+                if *mbs == 0 {None} 
+                else {BufferSize::new(*mbs)},
+            ),
+            _ => (false, None)
         };
         BindGroupLayoutEntry {
             binding,
@@ -61,6 +61,15 @@ impl BindingTypes {
                     has_dynamic_offset,
                     min_binding_size,
                 },
+                Self::Texture2d => BindingType::Texture { 
+                    sample_type: TextureSampleType::Float { filterable: true }, 
+                    view_dimension: TextureViewDimension::D2, 
+                    multisampled: false 
+                },
+                Self::Sampler(filtering) => BindingType::Sampler(
+                    if *filtering {SamplerBindingType::Filtering} 
+                    else {SamplerBindingType::NonFiltering}
+                )
             },
         }
     }
@@ -119,7 +128,7 @@ pub struct DrawKey {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CornLayout{
-    Generate,
+    Generate{image: bool},
     Cull,
     Scan,
     DrawMaterial,
@@ -128,7 +137,7 @@ pub enum CornLayout{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ComputeKey{
-    Generate{hexagonal: bool},
+    Generate{hexagonal: bool, image: bool},
     Scan,
     Vote,
     Finalize,
@@ -170,8 +179,12 @@ impl FromWorld for CornPipelineCache {
 
         if features.gpu_generation{
             corn_cache.layouts.insert(
-                CornLayout::Generate, 
-                cache.get_bind_group_layout(&get_generate_layout())
+                CornLayout::Generate{image: true}, 
+                cache.get_bind_group_layout(&get_generate_layout(true))
+            );
+            corn_cache.layouts.insert(
+                CornLayout::Generate{image: false}, 
+                cache.get_bind_group_layout(&get_generate_layout(false))
             );
         }
         if features.gpu_compaction{
@@ -217,7 +230,7 @@ impl SpecializedComputePipeline for CornPipelineCache{
     fn specialize(&self, key: Self::Key) -> ComputePipelineDescriptor {
         use ComputeKey::*;
         match key{
-            Generate{hexagonal} => get_generate_pipeline(hexagonal, self.generate_shader.clone()),
+            Generate{hexagonal, image} => get_generate_pipeline(hexagonal, image, self.generate_shader.clone()),
             Scan => get_scan_pipeline(self.scan_shader.clone()),
             Vote => get_vote_pipeline(self.cull_shader.clone()),
             Finalize => get_finalize_pipeline(self.cull_shader.clone()),
@@ -230,18 +243,25 @@ impl SpecializedComputePipeline for CornPipelineCache{
 pub fn get_generate_shader(asset_server: &AssetServer) -> Handle<Shader>{
     load_embedded_asset!(asset_server, "shaders/generate.wesl")
 }
-pub fn get_generate_layout() -> BindGroupLayoutDescriptor{
-    to_layout_desc_sequential("corn::generate::layout", ShaderStages::COMPUTE, &[
+pub fn get_generate_layout(image: bool) -> BindGroupLayoutDescriptor{
+    let bindings: &[BindingTypes] = if image {&[
+        BindingTypes::uniform_of::<GenerationUniform>(),
+        BindingTypes::storage_rw_of::<CornData>(),
+        BindingTypes::Texture2d,
+        BindingTypes::Sampler(true)
+    ]} else {&[
         BindingTypes::uniform_of::<GenerationUniform>(),
         BindingTypes::storage_rw_of::<CornData>()
-    ])
+    ]};
+    to_layout_desc_sequential("corn::generate::layout", ShaderStages::COMPUTE, bindings)
+    
 }
-pub fn get_generate_pipeline(hexagonal: bool, shader: Handle<Shader>) -> ComputePipelineDescriptor{
+pub fn get_generate_pipeline(hexagonal: bool, image: bool, shader: Handle<Shader>) -> ComputePipelineDescriptor{
     ComputePipelineDescriptor { 
         label: Some("corn::generate::pipeline".into()), 
-        layout: vec![get_generate_layout()], 
+        layout: vec![get_generate_layout(image)], 
         shader, 
-        shader_defs: vec![ShaderDefVal::Bool("HEXAGONAL".into(), hexagonal)], 
+        shader_defs: vec![ShaderDefVal::Bool("HEXAGONAL".into(), hexagonal), ShaderDefVal::Bool("IMAGE_CARVE".into(), image)], 
         entry_point: Some("generate".into()), 
         zero_initialize_workgroup_memory: false,
         ..default()

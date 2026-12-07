@@ -56,10 +56,13 @@ impl CornField {
                 Ok(count)
             }
             Self::Generated(desc) => {
-                let Some(loaded) = LoadedFieldDescView::try_new(desc) else {
+                desc.is_valid()?;
+                let Some(base) = FieldBase::try_from_field(desc) else {
                     return Err(CornFieldError::FailedToLoadFieldDesc);
                 };
-                loaded.approx_instances().map(|count| count as usize)
+                let count = base.instance_count();
+                if count > MAX_CORN_INSTANCES as u64 {Err(CornFieldError::CountOverflow)}
+                else {Ok(count as usize)}
             }
         }
     }
@@ -257,6 +260,12 @@ impl<'a> LoadedFieldDescView<'a> {
         } else {
             Err(InvalidFieldDesc::ShapeCarverMismatch)
         }
+    }
+
+    pub fn get_carve_image_handle(&self) -> Option<&Handle<Image>> {
+        if let FieldCarver::Image { image } = &self.field.path_carver {
+            Some(image)
+        } else {None}
     }
 }
 

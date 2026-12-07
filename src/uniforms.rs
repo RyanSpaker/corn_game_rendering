@@ -63,47 +63,45 @@ impl CornData {
 #[repr(C)]
 #[derive(Clone, Default, Copy, Pod, Zeroable, Debug, ShaderType)]
 pub struct GenerationUniform {
-    pub dimensions: UVec4,
-    pub spacing_jitter: Vec4,
-    pub scale_range: Vec4,
-    pub origin: Vec4,
+    pub origin: Vec3,
+    pub jitter: f32,
+    pub step: Vec2,
+    pub scale_range: Vec2,
+    pub count: u32,
+    pub width: u32,
+    pub seed: u32,
+    _padding: u32,
+    pub image_origin: Vec2,
+    pub image_scale: Vec2
 }
 impl GenerationUniform {
     pub fn new(view: &LoadedFieldDescView) -> Option<Self> {
-        // Adapter for the existing rectangular-field shader ABI. New CPU
-        // shapes/carvers must not be routed here until shaders support them.
-        let count = view
-            .approx_instances()
-            .expect("validated during preparation");
-        let (columns, odd_columns, spacing, origin) = match FieldBase::from_field(&view) {
-            FieldBase::Empty => (0, 0, Vec2::ZERO, Vec2::ZERO),
-            FieldBase::Singleton => (1, 1, Vec2::ZERO, Vec2::ZERO),
-            FieldBase::Rect {
-                origin,
-                spacing,
-                dimensions,
-            } => (dimensions.x, dimensions.x, spacing, origin),
-            FieldBase::HexRect {
-                origin,
-                spacing,
-                dimensions,
-            } => {
-                // FieldBase stores a checkerboard with half-column spacing;
-                // the shader stores alternating full-spacing row lengths.
-                (
-                    dimensions.x.div_ceil(2),
-                    dimensions.x / 2,
-                    Vec2::splat(spacing.x * 2.0),
-                    origin,
-                )
-            }
-            _ => unreachable!("FieldDesc currently only produces rectangular field bases"),
+        let count = view.approx_instances().expect("Validated during extract");
+        let (dimensions, spacing, origin) = match FieldBase::from_field(view){
+            FieldBase::Singleton => (UVec2::ONE, Vec2::ZERO, Vec2::ZERO),
+            FieldBase::Rect { dimensions, origin, spacing } => (dimensions, spacing, origin),
+            FieldBase::HexRect { origin, spacing, dimensions } => (dimensions, spacing, origin),
+            FieldBase::Empty => panic!("An empty corn field cannot be generated on the GPU"),
+            default => panic!("GPU Generation not supported for {:?}", default)
         };
-        Some(Self {
-            dimensions: UVec4::new(columns, odd_columns, count, view.field.seed),
-            spacing_jitter: Vec4::new(spacing.x, spacing.y, view.field.jitter, 0.),
-            scale_range: Vec4::new(view.field.scale_range.x, view.field.scale_range.y, 0., 0.),
-            origin: (view.field.center + Vec3::new(origin.x, 0.0, origin.y)).extend(0.0),
+        let (image_origin, image_scale) = match view.carve_image {
+            Some(_) => {
+                let field_size = dimensions.as_vec2()*spacing;
+                //let size = image.size_f32();
+                (Vec2::ZERO, field_size.recip())
+            },
+            None => (Vec2::ZERO, Vec2::ZERO)
+        };
+        Some(Self{
+            origin: view.field.center + Vec3::new(origin.x, 0.0, origin.y),
+            jitter: view.field.jitter,
+            step: spacing,
+            scale_range: Vec2::new(view.field.scale_range.x, view.field.scale_range.y - view.field.scale_range.x),
+            count: count as u32,
+            width: dimensions.x,
+            seed: view.field.seed,
+            _padding: 0,
+            image_origin, image_scale
         })
     }
 }
