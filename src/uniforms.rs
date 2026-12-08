@@ -119,14 +119,11 @@ pub struct CornIndirect {
 #[repr(C)]
 #[derive(Debug, Default, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable, ShaderType)]
 pub struct CornMaterialUniform {
-    color: Vec4,
-}
-impl From<LinearRgba> for CornMaterialUniform {
-    fn from(value: LinearRgba) -> Self {
-        Self {
-            color: value.to_vec4(),
-        }
-    }
+    pub color: Vec4,
+    pub roughness: f32,
+    pub metallic: f32,
+    pub reflectance: f32,
+    pub _padding: f32
 }
 impl CornMaterialUniform {
     pub fn to_bytes(self) -> Vec<u8> {

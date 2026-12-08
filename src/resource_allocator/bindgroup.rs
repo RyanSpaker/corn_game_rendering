@@ -155,14 +155,14 @@ impl CornBindGroups {
     /// Allows for mutating the resources attached to a bindgroup
     fn update_bindgroup_resources(
         &mut self,
-        id: CornResourceId,
+        id: &CornResourceId,
         resources: Vec<(u32, CornBindGroupResource)>,
     ) {
-        let Some(bg) = self.entries.get(&id) else {
+        let Some(bg) = self.entries.get(id) else {
             return;
         };
         let desc = CornBindGroupDesc::new(bg.desc.label, bg.desc.layout.clone(), resources);
-        self.insert_bindgroup(id, desc);
+        self.insert_bindgroup(*id, desc);
     }
     /// Checks if a bindgroup id refers to a cached bindgroup
     fn bindgroup_exists(&self, id: CornResourceId) -> bool {
@@ -239,7 +239,7 @@ impl CornResourceAllocator {
     }
     pub fn update_bindgroup_resources(
         &mut self,
-        id: CornResourceId,
+        id: &CornResourceId,
         resources: Vec<(u32, CornBindGroupResource)>,
     ) {
         self.bindgroups.update_bindgroup_resources(id, resources);
@@ -531,7 +531,7 @@ mod tests {
         );
         // Change resources before preparation; the first layout only has binding 0.
         allocator.update_bindgroup_resources(
-            reserved,
+            &reserved,
             vec![(0, CornBindGroupResource::ManagedBuffer(b))],
         );
         assert!(!allocator.bindgroups.buffer_dependencies.contains_key(&a));

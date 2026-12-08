@@ -298,12 +298,13 @@ fn gpu_prepass_matches_cpu_across_scan_boundaries_and_runs_once_per_frame() {
             source: material.clone(),
             cutoff_buffer,
             uniform_buffer,
-            bindgroup: bindgroup(&mut allocator, cache, CornLayout::DrawMaterial, vec![]),
+            bindgroup: bindgroup(&mut allocator, cache, CornLayout::DrawMaterial{textured: false}, vec![]),
             cutoff_count: 3,
             frustum_culling: true,
             debug_lod_colors: false,
             debug_instance_colors: false,
             wireframe: false,
+            textured: false
         };
         GpuCompaction::new(&mut allocator, cache, entity, &model, &prepared)
     });

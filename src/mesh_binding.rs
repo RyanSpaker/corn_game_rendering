@@ -56,7 +56,7 @@ impl CornMeshEntityBinding{
         self.index = index;
     }
     pub fn update_mesh(&self, allocator: &mut CornResourceAllocator, mesh: AssetId<Mesh>){
-        allocator.update_bindgroup_resources(*self.binding, vec![
+        allocator.update_bindgroup_resources(&self.binding, vec![
             (0, CornBindGroupResource::MeshUniformBuffer),
             (9, CornBindGroupResource::MeshMetadataSlice(mesh)),
             (10, CornBindGroupResource::ManagedBuffer(*self.index_buffer))

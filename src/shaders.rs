@@ -124,6 +124,7 @@ pub struct DrawKey {
     pub lod_debug: bool,
     pub wireframe: bool,
     pub instance_debug: bool,
+    pub textured: bool
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -131,7 +132,7 @@ pub enum CornLayout{
     Generate{image: bool},
     Cull,
     Scan,
-    DrawMaterial,
+    DrawMaterial{textured: bool},
     DrawMesh
 }
 
@@ -199,8 +200,12 @@ impl FromWorld for CornPipelineCache {
         }
 
         corn_cache.layouts.insert(
-            CornLayout::DrawMaterial, 
-            cache.get_bind_group_layout(&get_material_layout())
+            CornLayout::DrawMaterial{textured: true}, 
+            cache.get_bind_group_layout(&get_material_layout(true))
+        );
+        corn_cache.layouts.insert(
+            CornLayout::DrawMaterial{textured: false}, 
+            cache.get_bind_group_layout(&get_material_layout(false))
         );
         corn_cache.layouts.insert(
             CornLayout::DrawMesh, 
@@ -339,10 +344,19 @@ pub fn get_scan_pipeline(shader: Handle<Shader>) -> ComputePipelineDescriptor {
 pub fn get_draw_shader(asset_server: &AssetServer) -> Handle<Shader>{
     load_embedded_asset!(asset_server, "shaders/draw.wesl")
 }
-pub fn get_material_layout() -> BindGroupLayoutDescriptor{
-    to_layout_desc_sequential("corn::draw::material::layout", ShaderStages::FRAGMENT, &[
-        BindingTypes::uniform_of::<CornMaterialUniform>()
-    ])
+pub fn get_material_layout(textured: bool) -> BindGroupLayoutDescriptor{
+    if textured{
+        to_layout_desc_sequential("corn::draw::material::layout", ShaderStages::FRAGMENT, &[
+            BindingTypes::uniform_of::<CornMaterialUniform>(),
+            BindingTypes::Texture2d,
+            BindingTypes::Sampler(true)
+        ])
+    }else {
+        to_layout_desc_sequential("corn::draw::material::layout", ShaderStages::FRAGMENT, &[
+            BindingTypes::uniform_of::<CornMaterialUniform>()
+        ])
+    }
+    
 }
 pub fn get_mesh_layout(mesh_pipeline: &MeshPipeline) -> BindGroupLayoutDescriptor {
     let mut layout = mesh_pipeline.mesh_layouts.model_only.clone();
@@ -386,10 +400,13 @@ pub fn get_instance_layout() -> VertexBufferLayout {
         attributes: get_attributes_seq(8, CornData::attributes())
     }
 }
-pub fn get_vertex_layout(mesh_ref: &MeshVertexBufferLayoutRef) -> Result<VertexBufferLayout, MissingVertexAttributeError> {
+pub fn get_vertex_layout(mesh_ref: &MeshVertexBufferLayoutRef, uv: bool) -> Result<VertexBufferLayout, MissingVertexAttributeError> {
     let mut attributes = vec![Mesh::ATTRIBUTE_POSITION.at_shader_location(0)];
     if mesh_ref.0.contains(Mesh::ATTRIBUTE_NORMAL) {
         attributes.push(Mesh::ATTRIBUTE_NORMAL.at_shader_location(1));
+    }
+    if mesh_ref.0.contains(Mesh::ATTRIBUTE_UV_0) && uv {
+        attributes.push(Mesh::ATTRIBUTE_UV_0.at_shader_location(2));
     }
     mesh_ref.0.get_layout(&attributes)
 }
@@ -404,15 +421,19 @@ pub fn get_draw_pipeline(
     let mut descriptor = mesh_pipeline.specialize(key.mesh_key, layout)?;
     descriptor.label = Some("corn::draw::pipeline".into());
     descriptor.layout[2] = get_mesh_layout(mesh_pipeline);
-    descriptor.layout.push(get_material_layout());
+    descriptor.layout.push(get_material_layout(key.textured));
     // Erase SKINNED shaderdef since we don't support skinning yet
     remove_shader_defs(&mut descriptor, "SKINNED");
-    descriptor.vertex.buffers = vec![get_vertex_layout(layout)?, get_instance_layout()];
+    descriptor.vertex.buffers = vec![get_vertex_layout(layout, key.textured)?, get_instance_layout()];
+    if key.textured && !layout.0.contains(Mesh::ATTRIBUTE_UV_0) {
+        warn!("Corn Model does not posses uv attribute, thus it cannot use textures.");
+    }
     descriptor.vertex.shader = shader.clone();
     descriptor.vertex.entry_point = Some("vertex".into());
     let defs: Vec<ShaderDefVal> = vec![
         ShaderDefVal::Bool("DEBUG_LOD_COLORS".into(), key.lod_debug),
-        ShaderDefVal::Bool("DEBUG_INSTANCE_COLORS".into(), key.instance_debug)
+        ShaderDefVal::Bool("DEBUG_INSTANCE_COLORS".into(), key.instance_debug),
+        ShaderDefVal::Bool("TEXTURE".into(), key.textured)
     ];
     let fragment = descriptor.fragment.as_mut().unwrap();
     fragment.shader = shader;

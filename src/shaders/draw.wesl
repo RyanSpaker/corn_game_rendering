@@ -8,13 +8,26 @@ import bevy_pbr::render::{
 
 struct Field { mesh_index: vec4<u32> }
 @group(2) @binding(10) var<uniform> field: Field;
-struct Material { color: vec4<f32> }
+struct Material { 
+    color: vec4<f32>,
+    roughness: f32,
+    metallic: f32,
+    reflectance: f32,
+    _padding: f32
+}
 @group(3) @binding(0) var<uniform> material: Material;
+@if(TEXTURE){
+    @group(3) @binding(1) var texture: texture_multisampled_2d<f32>;
+    @group(3) @binding(2) var texture_sampler: sampler;
+}
 
 struct Vertex {
     @location(0) position: vec3<f32>,
     @if(VERTEX_NORMALS)
     @location(1) normal: vec3<f32>,
+    @if(VERTEX_UVS)
+    @location(2) uv: vec2<f32>,
+
     @location(8) offset: vec3<f32>,
     @location(9) scale: f32,
     @location(10) rotation: vec2<f32>,
@@ -26,8 +39,10 @@ struct Output {
     @location(0) world_position: vec4<f32>,
     @if(VERTEX_NORMALS)
     @location(1) world_normal: vec3<f32>,
-    @location(2) @interpolate(flat) lod: u32,
-    @location(3) @interpolate(flat) instance: u32,
+    @if(VERTEX_UVS)
+    @location(2) uv: vec2<f32>,
+    @location(3) @interpolate(flat) lod: u32,
+    @location(4) @interpolate(flat) instance: u32,
 }
 fn rotate_y(p: vec3<f32>, rotation: vec2<f32>) -> vec3<f32> {
     return vec3<f32>(p.x * rotation.y + p.z * rotation.x, p.y, -p.x * rotation.x + p.z * rotation.y);
@@ -48,6 +63,8 @@ fn vertex(input: Vertex) -> Output {
         rotate_y(input.normal * sign(input.scale), input.rotation), 
         field.mesh_index.x
     );
+    @if(VERTEX_UVS)
+    output.uv = input.uv;
     output.lod = input.lod;
     output.instance = input.uuid;
     return output;
@@ -56,7 +73,9 @@ fn vertex(input: Vertex) -> Output {
 fn standard_fragment(input: Output, is_front: bool) -> vec4<f32>{
     var pbr = pbr_input_new();
     pbr.material.base_color = material.color;
-    pbr.material.perceptual_roughness = 0.8;
+    pbr.material.metallic = material.metallic;
+    pbr.material.reflectance = vec3<f32>(material.reflectance);
+    pbr.material.perceptual_roughness = material.roughness;
     pbr.world_position = input.world_position;
     pbr.frag_coord = input.position;
     @if(VERTEX_NORMALS)
@@ -64,6 +83,9 @@ fn standard_fragment(input: Output, is_front: bool) -> vec4<f32>{
     @else
     // Imported meshes without normals still receive flat, two-sided lighting.
     pbr.world_normal = normalize(cross(dpdy(input.world_position.xyz), dpdx(input.world_position.xyz)));
+    @if(VERTEX_UVS && TEXTURE){
+        pbr.material.base_color *= textureSampleBias(texture, texture_sampler, input.uv, view.mip_bias);
+    }
     pbr.N = pbr.world_normal;
     pbr.flags = mesh[field.mesh_index.x].flags;
     pbr.is_orthographic = view.clip_from_view[3].w == 1.0;

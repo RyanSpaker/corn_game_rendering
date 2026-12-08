@@ -76,6 +76,10 @@ fn setup(
         CornMaterialHandle(corn_mats.add(CornMaterial {
             cast_shadows: false,
             color: GREEN.into(),
+            texture: Some(asset_server.load("test_texture.png")),
+            metallic: 0.5,
+            reflectance: 0.0,
+            roughness: 1.0,
             lod_distances: vec![5.0, 10.0, 20.0, 100.0, 500.0],
             max_distance: 1000.0,
             frustum_culling: true,

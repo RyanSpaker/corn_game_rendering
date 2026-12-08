@@ -149,6 +149,7 @@ fn specialize_corn_draws(
                     lod_debug: material.debug_lod_colors,
                     wireframe: material.wireframe,
                     instance_debug: material.debug_instance_colors,
+                    textured: material.textured,
                 },
                 layout: mesh.layout.clone(),
             });
