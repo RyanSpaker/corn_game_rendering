@@ -156,31 +156,21 @@ impl RenderAsset for PreparedCornMaterial {
             let ub = allocator.get_buffer_handle(&ub).unwrap();
             (cb, ub)
         };
-        let bindgroup = if let Some(PreparedCornMaterial {source, bindgroup, ..}) = previous_asset {
-            let matches = match (&source.texture, &texture) {
-                (None, None) => true,
-                (Some(tex_old), Some(tex_new)) => {tex_old.id() == tex_new.id()}
-                _ => false
-            };
-            if !matches{
-                let resources = if let Some(texture) = &texture {vec![
-                    (0, CornBindGroupResource::ManagedBuffer(*uniform_buffer)),
-                    (1, CornBindGroupResource::Texture2d(texture.id())),
-                    (2, CornBindGroupResource::Sampler(texture.id()))
-                ]} else {vec![
-                    (0, CornBindGroupResource::ManagedBuffer(*uniform_buffer))
-                ]};
-                allocator.update_bindgroup_resources(bindgroup, resources);
-            }
+        let resources = if let Some(texture) = texture {vec![
+            (0, CornBindGroupResource::ManagedBuffer(*uniform_buffer)),
+            (1, CornBindGroupResource::Texture2d(texture.id())),
+            (2, CornBindGroupResource::Sampler(texture.id()))
+        ]} else {vec![
+            (0, CornBindGroupResource::ManagedBuffer(*uniform_buffer))
+        ]};
+        let bindgroup = if let Some(PreparedCornMaterial {bindgroup, ..}) = previous_asset {
+            allocator.insert_bindgroup(**bindgroup, CornBindGroupDesc::new(
+                Some("corn::material::bindgroup"),
+                pipelines.layout(CornLayout::DrawMaterial{textured}).clone(),
+                resources,
+            ));
             bindgroup.clone()
         } else {
-            let resources = if let Some(texture) = texture {vec![
-                (0, CornBindGroupResource::ManagedBuffer(*uniform_buffer)),
-                (1, CornBindGroupResource::Texture2d(texture.id())),
-                (2, CornBindGroupResource::Sampler(texture.id()))
-            ]} else {vec![
-                (0, CornBindGroupResource::ManagedBuffer(*uniform_buffer))
-            ]};
             let bg = allocator.allocate_bindgroup(CornBindGroupDesc::new(
                 Some("corn::material::bindgroup"),
                 pipelines.layout(CornLayout::DrawMaterial{textured}).clone(),

@@ -13,7 +13,7 @@ fn main() -> AppExit {
             DefaultPlugins,
             EguiPlugin::default(),
             WorldInspectorPlugin::new().run_if(input_toggle_active(false, KeyCode::KeyI)),
-            CornAssetPlugin::with_default_model("corn.glb"),
+            CornAssetPlugin::with_default_model("corn_uv.glb"),
             CornRenderingPlugin,
             FreeCameraPlugin,
         ))

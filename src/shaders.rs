@@ -424,6 +424,11 @@ pub fn get_draw_pipeline(
     descriptor.layout.push(get_material_layout(key.textured));
     // Erase SKINNED shaderdef since we don't support skinning yet
     remove_shader_defs(&mut descriptor, "SKINNED");
+    // PBR enables UV inputs from the mesh, but corn only binds them for textures.
+    // Keep both shader stages consistent with the vertex buffer layout below.
+    if !key.textured {
+        remove_shader_defs(&mut descriptor, "VERTEX_UVS_A");
+    }
     descriptor.vertex.buffers = vec![get_vertex_layout(layout, key.textured)?, get_instance_layout()];
     if key.textured && !layout.0.contains(Mesh::ATTRIBUTE_UV_0) {
         warn!("Corn Model does not posses uv attribute, thus it cannot use textures.");

@@ -17,7 +17,7 @@ struct Material {
 }
 @group(3) @binding(0) var<uniform> material: Material;
 @if(TEXTURE){
-    @group(3) @binding(1) var texture: texture_multisampled_2d<f32>;
+    @group(3) @binding(1) var texture: texture_2d<f32>;
     @group(3) @binding(2) var texture_sampler: sampler;
 }
 
@@ -25,7 +25,7 @@ struct Vertex {
     @location(0) position: vec3<f32>,
     @if(VERTEX_NORMALS)
     @location(1) normal: vec3<f32>,
-    @if(VERTEX_UVS)
+    @if(VERTEX_UVS_A)
     @location(2) uv: vec2<f32>,
 
     @location(8) offset: vec3<f32>,
@@ -39,7 +39,7 @@ struct Output {
     @location(0) world_position: vec4<f32>,
     @if(VERTEX_NORMALS)
     @location(1) world_normal: vec3<f32>,
-    @if(VERTEX_UVS)
+    @if(VERTEX_UVS_A)
     @location(2) uv: vec2<f32>,
     @location(3) @interpolate(flat) lod: u32,
     @location(4) @interpolate(flat) instance: u32,
@@ -63,7 +63,7 @@ fn vertex(input: Vertex) -> Output {
         rotate_y(input.normal * sign(input.scale), input.rotation), 
         field.mesh_index.x
     );
-    @if(VERTEX_UVS)
+    @if(VERTEX_UVS_A)
     output.uv = input.uv;
     output.lod = input.lod;
     output.instance = input.uuid;
@@ -83,7 +83,7 @@ fn standard_fragment(input: Output, is_front: bool) -> vec4<f32>{
     @else
     // Imported meshes without normals still receive flat, two-sided lighting.
     pbr.world_normal = normalize(cross(dpdy(input.world_position.xyz), dpdx(input.world_position.xyz)));
-    @if(VERTEX_UVS && TEXTURE){
+    @if(VERTEX_UVS_A && TEXTURE){
         pbr.material.base_color *= textureSampleBias(texture, texture_sampler, input.uv, view.mip_bias);
     }
     pbr.N = pbr.world_normal;
