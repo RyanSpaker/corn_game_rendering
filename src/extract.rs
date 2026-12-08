@@ -1,7 +1,7 @@
 //! Resolve changed main-world fields and install their render-world components.
 use crate::{
     CornFieldError,
-    algorithms::generate::{FieldBase, ShapeCarver},
+    algorithms::generate::{FieldBase, PathCarver, ShapeCarver},
     asset::{CornAsset, CornModel, PreparedCornAsset},
     compaction::{CpuCompaction, GpuCompaction, MainCompactionCamera, check_capacity, field_view},
     field::{CornField, FieldCarver, LoadedFieldDescView},
@@ -202,9 +202,11 @@ fn asset_event_id<A: Asset>(event: &AssetEvent<A>) -> AssetId<A> {
 
 fn gpu_generation_supported(view: &LoadedFieldDescView<'_>) -> bool {
     matches!(ShapeCarver::from_field(view), ShapeCarver::None)
+        && matches!(PathCarver::from_field(view), PathCarver::None)
         && matches!(
             FieldBase::from_field(view),
-            FieldBase::Singleton
+            FieldBase::Empty
+                | FieldBase::Singleton
                 | FieldBase::Rect { .. }
                 | FieldBase::HexRect { .. }
         )

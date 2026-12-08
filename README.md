@@ -8,6 +8,7 @@ instances selected by the main corn camera.
 cargo run
 cargo run --example corn_fields
 cargo run --example corn_model_load
+cargo run --example corn_maze
 cargo run --example corn_benchmark -- --side=1024 --hex
 cargo run --example corn_benchmark -- --side=256 --cpu
 cargo run --example corn_benchmark -- --individual
@@ -18,6 +19,14 @@ cargo run --example corn_benchmark -- --gen-cpu-async --comp-gpu
 The field and benchmark examples create models in code. In `corn_fields`, I toggles
 the inspector, C cycles GPU/blocking CPU/async CPU backends, and L toggles LOD colors.
 The main program and `corn_model_load` load `assets/corn.glb`.
+
+`corn_maze` loads `corn.glb` and `maze_small.png` into a hexagonal field with
+0.5 m stalk spacing, ground, faint moonlight shadows, and a shadow-casting player
+flashlight. WASD walks at eye height, Shift sprints, and holding the right mouse
+button looks around. F toggles flying (Space/Ctrl moves up/down); returning to
+walking grounds the player. I toggles the world inspector and pauses movement;
+Escape releases the mouse. This small controller follows a flat ground plane
+and does not collide with corn stalks.
 
 ## Main-world API
 
@@ -75,8 +84,9 @@ produce an empty grid; infinite spacing selects centered singleton axes.
 Jitter and signed scale ranges must be finite, with the scale range ordered.
 
 `FieldCarver::Image` resolves an image dependency; `FromCarver` uses its dimensions
-for the base extents. The automatic path-carving adapter currently returns
-`PathCarver::None`. Explicit image masks can be used through the algorithm API.
+for the base extents. Image masks fit the generated grid's X/Z extents: black
+pixels carve paths and white pixels keep corn, using bilinear sampling. Image
+carving uses CPU generation; compaction and drawing can still run on the GPU.
 Missing image assets remain pending and are retried; image edits invalidate
 instance generation.
 

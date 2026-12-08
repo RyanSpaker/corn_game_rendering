@@ -2,7 +2,7 @@
 use std::f32::consts::TAU;
 
 use crate::{
-    algorithms::{ASYNC_CPU_CHUNK, hash, random}, field::{FieldDesc, FieldShape, FieldSpacing, LoadedFieldDescView}, uniforms::CornData,
+    algorithms::{ASYNC_CPU_CHUNK, hash, random}, field::{FieldCarver, FieldDesc, FieldShape, FieldSpacing, LoadedFieldDescView}, uniforms::CornData,
 };
 use bevy::{color::color_difference::EuclideanDistance, prelude::*, tasks::futures_lite::future::yield_now};
 
@@ -321,8 +321,24 @@ pub enum PathCarver{
     }
 }
 impl PathCarver{
-    pub fn from_field(_field: &LoadedFieldDescView) -> PathCarver{
-        PathCarver::None
+    /// Fit the mask over the generated grid: black pixels carve paths, white
+    /// pixels keep corn. Sampling happens in field-local X/Z before `center`.
+    pub fn from_field(field: &LoadedFieldDescView) -> PathCarver{
+        match &field.field.path_carver {
+            FieldCarver::None => Self::None,
+            FieldCarver::Image { .. } => {
+                let image = field.carve_image.expect("Loaded field must resolve its image");
+                // Keep singleton axes centered without dividing by zero.
+                let half = FieldBase::from_field(field).half_extents().max(Vec2::splat(f32::EPSILON));
+                Self::Image {
+                    origin: -half,
+                    pixels_per_unit: (image.size_f32() - Vec2::ONE) / (half * 2.0),
+                    carve_on: Color::BLACK,
+                    keep_on: Color::WHITE,
+                    carve_outside: false,
+                }
+            }
+        }
     }
     pub fn should_carve(&self, field: &LoadedFieldDescView, point: &Vec2) -> bool{
         match self{
@@ -330,6 +346,11 @@ impl PathCarver{
             Self::Image { origin, pixels_per_unit, carve_on, carve_outside, keep_on } => {
                 let image = field.carve_image.expect("PathCarver and Field mismatch");
                 let loc = (point - origin)*pixels_per_unit;
+                if loc.cmplt(Vec2::ZERO).any()
+                    || loc.cmpgt(image.size_f32() - Vec2::ONE).any()
+                {
+                    return *carve_outside;
+                }
                 let percents = loc.fract();
                 let loc = loc.as_uvec2();
 

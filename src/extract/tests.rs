@@ -197,6 +197,19 @@ fn unsupported_shader_descriptions_use_cpu_generation() {
             supported
         );
     }
+    let desc = FieldDesc {
+        shape: FieldShape::Rectangular(Vec2::ONE),
+        spacing: FieldSpacing::Hex(0.5),
+        path_carver: FieldCarver::Image {
+            image: Handle::default(),
+        },
+        ..default()
+    };
+    let image = Image::default();
+    assert!(!gpu_generation_supported(&LoadedFieldDescView {
+        field: &desc,
+        carve_image: Some(&image),
+    }));
 }
 
 fn gpu_app() -> App {
@@ -546,17 +559,16 @@ fn pending_assets_retry_and_gpu_components_are_created_only_after_validation() {
             .get::<PendingCornField>(render)
             .is_some()
     );
+    let mut carve_image = Image::new_target_texture(
+        2,
+        2,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        None,
+    );
+    carve_image.data.as_mut().unwrap().fill(255);
     app.world_mut()
         .resource_mut::<Assets<Image>>()
-        .insert(
-            image.id(),
-            Image::new_target_texture(
-                2,
-                2,
-                bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-                None,
-            ),
-        )
+        .insert(image.id(), carve_image)
         .unwrap();
     advance(&mut app, 3);
     let world = app.sub_app(RenderApp).world();
@@ -576,6 +588,14 @@ fn pending_assets_retry_and_gpu_components_are_created_only_after_validation() {
             height: 4,
             depth_or_array_layers: 1,
         });
+    app.world_mut()
+        .resource_mut::<Assets<Image>>()
+        .get_mut(&image)
+        .unwrap()
+        .data
+        .as_mut()
+        .unwrap()
+        .fill(255);
     advance(&mut app, 3);
     let world = app.sub_app(RenderApp).world();
     assert_eq!(

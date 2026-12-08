@@ -142,6 +142,7 @@ impl FieldShape{
 #[derive(Debug, Default, Clone, PartialEq, Reflect)]
 pub enum FieldCarver{
     #[default] None,
+    /// Fit an image over the field's X/Z extents; black carves paths, white keeps corn.
     Image{image: Handle<Image>},
 }
 

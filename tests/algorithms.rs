@@ -14,7 +14,7 @@ use corn_game_rendering::{
         generate::{FieldBase, PathCarver, ShapeCarver, generate_instances},
     },
     asset::{CornAsset, CornLOD},
-    field::{FieldDesc, FieldShape, FieldSpacing, LoadedFieldDescView},
+    field::{FieldCarver, FieldDesc, FieldShape, FieldSpacing, LoadedFieldDescView},
     uniforms::CornData,
 };
 fn desc(spacing: FieldSpacing) -> FieldDesc {
@@ -160,6 +160,83 @@ fn shape_and_image_carver_use_the_new_predicates() {
         assert!(!mask.should_carve(&view, &Vec2::new(3.125, 5.5)));
         assert!(mask.should_carve(&view, &Vec2::new(3.375, 5.5)));
         assert_eq!(mask.should_carve(&view, &Vec2::splat(100.)), carve_outside);
+        assert_eq!(mask.should_carve(&view, &Vec2::splat(-100.)), carve_outside);
+    }
+}
+
+#[test]
+fn generated_fields_fit_image_paths_before_applying_the_center() {
+    // Black left half carves paths, white right half keeps corn.
+    let mut image = Image::new(
+        Extent3d {
+            width: 2,
+            height: 2,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        vec![
+            0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255,
+        ],
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::MAIN_WORLD,
+    );
+    for shape in [
+        FieldShape::Rectangular(Vec2::splat(2.0)),
+        FieldShape::Circular(2.0),
+        FieldShape::Hexagon(2.0),
+        FieldShape::FromCarver,
+    ] {
+        let field = FieldDesc {
+            shape,
+            spacing: FieldSpacing::Hex(0.5),
+            center: Vec3::new(7.0, 1.0, -5.0),
+            path_carver: FieldCarver::Image {
+                image: Handle::default(),
+            },
+            ..default()
+        };
+        let view = LoadedFieldDescView {
+            field: &field,
+            carve_image: Some(&image),
+        };
+        let output = block_on(generate_instances(view));
+        assert!(!output.is_empty(), "{shape:?}");
+        assert!(
+            output.len() < view.approx_instances().unwrap() as usize,
+            "{shape:?}"
+        );
+        assert!(
+            output
+                .iter()
+                .all(|corn| corn.offset.x >= field.center.x - 1e-6)
+        );
+        assert!(output.iter().any(|corn| corn.offset.x > field.center.x));
+        assert!(output.iter().all(|corn| corn.offset.y == field.center.y));
+    }
+
+    let field = FieldDesc {
+        shape: FieldShape::Hexagon(2.0),
+        spacing: FieldSpacing::Hex(0.5),
+        path_carver: FieldCarver::Image {
+            image: Handle::default(),
+        },
+        ..default()
+    };
+    // A solid white mask preserves the whole hexagon; a black mask removes it.
+    for (pixel, keep) in [(255, true), (0, false)] {
+        for rgba in image.data.as_mut().unwrap().chunks_exact_mut(4) {
+            rgba.copy_from_slice(&[pixel, pixel, pixel, 255]);
+        }
+        let view = LoadedFieldDescView {
+            field: &field,
+            carve_image: Some(&image),
+        };
+        let expected = if keep {
+            view.approx_instances().unwrap() as usize
+        } else {
+            0
+        };
+        assert_eq!(block_on(generate_instances(view)).len(), expected);
     }
 }
 
