@@ -85,10 +85,18 @@ impl GenerationUniform {
             default => panic!("GPU Generation not supported for {:?}", default)
         };
         let (image_origin, image_scale) = match view.carve_image {
-            Some(_) => {
-                let field_size = dimensions.as_vec2()*spacing;
-                //let size = image.size_f32();
-                (Vec2::ZERO, field_size.recip())
+            Some(image) => {
+                // Map grid endpoints to texel centers. A singleton axis samples
+                // the image center without producing an infinite scale.
+                let span = dimensions.saturating_sub(UVec2::ONE).as_vec2()*spacing;
+                let texel = image.size_f32().recip();
+                let axis = |span: f32, texel: f32| {
+                    if span > 0.0 {(0.5*texel, (1.0-texel)/span)}
+                    else {(0.5, 0.0)}
+                };
+                let (x, sx) = axis(span.x, texel.x);
+                let (y, sy) = axis(span.y, texel.y);
+                (Vec2::new(x, y), Vec2::new(sx, sy))
             },
             None => (Vec2::ZERO, Vec2::ZERO)
         };

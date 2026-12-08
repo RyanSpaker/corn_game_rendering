@@ -66,7 +66,7 @@ fn configured_app(default_model: bool, synchronous_pipeline_compilation: bool) -
             .disable::<PipelinedRenderingPlugin>(),
     );
     if default_model {
-        app.add_plugins(CornAssetPlugin::with_default_model("corn.glb"));
+        app.add_plugins(CornAssetPlugin::with_default_model("corn_uv.glb"));
     }
     app.add_plugins(CornRenderingPlugin);
     while app.plugins_state() != bevy::app::PluginsState::Ready {
@@ -273,7 +273,22 @@ fn wait_ready(app: &mut App, field: Entity) {
         app.update();
         let world = app.sub_app(RenderApp).world();
         let entity = render_entity(app, field);
+        // Compute can finish before the asynchronously compiled draw pipeline.
+        // Subsequent edit assertions must start from an actually rendered frame.
+        let mut pipelines = world
+            .resource::<corn_game_rendering::render::ViewCornPipelineCache>()
+            .values()
+            .filter_map(|view| view.get(&bevy::extract::MainEntity::from(field)))
+            .peekable();
+        let pipelines_ready = pipelines.peek().is_some()
+            && pipelines.all(|id| {
+                world
+                    .resource::<PipelineCache>()
+                    .get_render_pipeline(*id)
+                    .is_some()
+            });
         if frame >= 8
+            && pipelines_ready
             && ready(world, entity)
             && world
                 .get::<CornMeshEntityBinding>(entity)
@@ -310,10 +325,19 @@ fn verify(app: &App, main: Entity) {
         .get(&app.world().get::<CornMaterialHandle>(main).unwrap().0)
         .unwrap();
     let input = app.world().get::<CornField>(main).unwrap();
-    let source = match input {
+    let mut source = match input {
         CornField::Generated(desc) if field.generation.unwrap().gpu => {
-            support::shader_instances(desc)
+            support::shader_instances_loaded(
+                desc.as_loaded_view(app.world().resource::<Assets<Image>>())
+                    .unwrap(),
+            )
         }
+        CornField::Generated(desc) => bevy::tasks::block_on(
+            corn_game_rendering::algorithms::generate::generate_instances(
+                desc.as_loaded_view(app.world().resource::<Assets<Image>>())
+                    .unwrap(),
+            ),
+        ),
         _ => bevy::tasks::block_on(support::generate_field(input)).unwrap(),
     };
     assert_eq!(allocator.instance_count(entity), Some(source.len() as u64));
@@ -324,6 +348,26 @@ fn verify(app: &App, main: Entity) {
         let bytes = read(app, allocator.get_buffer(&id).unwrap());
         let actual: &[CornData] =
             bytemuck::cast_slice(&bytes[..source.len() * CornData::BYTES as usize]);
+        if field.generation.is_some_and(|generation| generation.gpu)
+            && let CornField::Generated(desc) = input
+            && let Some(view) = desc.as_loaded_view(app.world().resource::<Assets<Image>>())
+            && view.carve_image.is_some()
+        {
+            for (expected, actual) in source.iter_mut().zip(actual) {
+                if expected.enabled != actual.enabled {
+                    // GPU texture filtering may quantize interpolation weights.
+                    // Only threshold-adjacent samples may differ; use the read
+                    // source for the independent CPU compaction reference.
+                    let sample = support::shader_mask_sample(view, expected.uuid);
+                    assert!(
+                        (sample - 0.5).abs() <= 1.0 / 255.0,
+                        "mask sample {sample} disagrees away from the cutoff at {}",
+                        expected.uuid
+                    );
+                    expected.enabled = actual.enabled;
+                }
+            }
+        }
         assert_instances(actual, &source);
     } else if let Some(actual) = allocator
         .get_instances(entity)
@@ -935,6 +979,306 @@ fn pbr_lighting_and_draw_variants() {
 
 #[test]
 #[ignore = "requires a Vulkan adapter"]
+fn material_textures_arriving_late_are_retried_and_rebound() {
+    use corn_game_rendering::material::PreparedCornMaterial;
+    let mut app = app();
+    let camera = cameras(&mut app)[0];
+    let (field, material, _) = spawn_field(&mut app);
+    wait_ready(&mut app, field);
+    let texture = app
+        .world_mut()
+        .resource_mut::<Assets<Image>>()
+        .reserve_handle();
+    app.world_mut()
+        .resource_mut::<Assets<CornMaterial>>()
+        .get_mut(&material)
+        .unwrap()
+        .texture = Some(texture.clone());
+    for _ in 0..4 {
+        app.update();
+    }
+    let binding = *app
+        .sub_app(RenderApp)
+        .world()
+        .resource::<RenderAssets<PreparedCornMaterial>>()
+        .get(material.id())
+        .unwrap()
+        .bindgroup;
+    assert!(
+        app.sub_app(RenderApp)
+            .world()
+            .resource::<CornResourceAllocator>()
+            .get_bindgroup(binding)
+            .is_none()
+    );
+    let mut white = Image::new_target_texture(2, 2, TextureFormat::Rgba8UnormSrgb, None);
+    white.data.as_mut().unwrap().fill(255);
+    app.world_mut()
+        .resource_mut::<Assets<Image>>()
+        .insert(texture.id(), white.clone())
+        .unwrap();
+    app.update();
+    verify_pixels(&app, camera);
+    let first = app
+        .sub_app(RenderApp)
+        .world()
+        .resource::<CornResourceAllocator>()
+        .get_bindgroup(binding)
+        .unwrap()
+        .id();
+    app.update();
+    assert_eq!(
+        app.sub_app(RenderApp)
+            .world()
+            .resource::<CornResourceAllocator>()
+            .get_bindgroup(binding)
+            .unwrap()
+            .id(),
+        first
+    );
+    white.resize(Extent3d {
+        width: 4,
+        height: 4,
+        depth_or_array_layers: 1,
+    });
+    white.data.as_mut().unwrap().fill(255);
+    app.world_mut()
+        .resource_mut::<Assets<Image>>()
+        .insert(texture.id(), white)
+        .unwrap();
+    app.update();
+    verify_pixels(&app, camera);
+    assert_ne!(
+        app.sub_app(RenderApp)
+            .world()
+            .resource::<CornResourceAllocator>()
+            .get_bindgroup(binding)
+            .unwrap()
+            .id(),
+        first
+    );
+}
+
+#[test]
+#[ignore = "requires a Vulkan adapter"]
+fn gpu_image_carving_renders_and_updates_in_the_same_frame() {
+    let mut app = app();
+    let camera = cameras(&mut app)[0];
+    let (field, _, _) = spawn_field(&mut app);
+    let mut mask = Image::new_target_texture(2, 2, TextureFormat::Rgba8Unorm, None);
+    mask.data = Some(vec![
+        0, 0, 0, 255, 230, 230, 230, 255, 0, 0, 0, 255, 230, 230, 230, 255,
+    ]);
+    let image = app.world_mut().resource_mut::<Assets<Image>>().add(mask);
+    let CornField::Generated(desc) = &mut *app.world_mut().get_mut::<CornField>(field).unwrap()
+    else {
+        unreachable!()
+    };
+    desc.path_carver = FieldCarver::Image {
+        image: image.clone(),
+    };
+    wait_ready(&mut app, field);
+    for spacing in [
+        FieldSpacing::Rect(Vec2::ONE),
+        FieldSpacing::Hex(1.),
+        FieldSpacing::Hex(f32::INFINITY),
+    ] {
+        let CornField::Generated(desc) = &mut *app.world_mut().get_mut::<CornField>(field).unwrap()
+        else {
+            unreachable!()
+        };
+        desc.spacing = spacing;
+        // Warm each compute variant, then assert each edit without a wait.
+        wait_ready(&mut app, field);
+        for frame in 0..4 {
+            let CornField::Generated(desc) =
+                &mut *app.world_mut().get_mut::<CornField>(field).unwrap()
+            else {
+                unreachable!()
+            };
+            desc.seed += 1;
+            desc.center.x = frame as f32 * 0.1;
+            app.update();
+            let world = app.sub_app(RenderApp).world();
+            assert!(
+                world
+                    .get::<ExtractedCornField>(render_entity(&app, field))
+                    .unwrap()
+                    .generation
+                    .unwrap()
+                    .gpu
+            );
+            assert!(ready(world, render_entity(&app, field)));
+            verify(&app, field);
+            if spacing != FieldSpacing::Hex(f32::INFINITY) {
+                verify_pixels(&app, camera);
+            }
+        }
+    }
+    // Replacing the mask must regenerate against its new GPU texture this frame.
+    app.world_mut()
+        .resource_mut::<Assets<Image>>()
+        .get_mut(&image)
+        .unwrap()
+        .data
+        .as_mut()
+        .unwrap()
+        .fill(255);
+    app.update();
+    verify(&app, field);
+    verify_pixels(&app, camera);
+}
+
+#[test]
+#[ignore = "requires a Vulkan adapter"]
+fn gpu_edits_render_in_the_same_frame() {
+    // Warm pipelines once, then exercise edits with normal async compilation.
+    let mut app = configured_app(false, false);
+    let camera = cameras(&mut app)[0];
+    let (field, material, model) = spawn_field(&mut app);
+    wait_ready(&mut app, field);
+    for frame in 0..6 {
+        let CornField::Generated(desc) = &mut *app.world_mut().get_mut::<CornField>(field).unwrap()
+        else {
+            unreachable!();
+        };
+        desc.seed += 1;
+        desc.shape = FieldShape::Rectangular(Vec2::splat(6. + frame as f32));
+        app.update();
+        assert!(
+            ready(app.sub_app(RenderApp).world(), render_entity(&app, field)),
+            "field edit {frame} must be ready immediately"
+        );
+        verify(&app, field);
+        verify_pixels(&app, camera);
+    }
+    for frame in 0..6 {
+        {
+            let mut materials = app.world_mut().resource_mut::<Assets<CornMaterial>>();
+            let mut material = materials.get_mut(&material).unwrap();
+            material.frustum_culling = frame % 2 == 0;
+            material.lod_distances = if frame % 2 == 0 {
+                vec![7. + frame as f32, 18.]
+            } else {
+                vec![9.]
+            };
+            material.roughness = 0.5 + frame as f32 * 0.05;
+        }
+        app.update();
+        assert!(
+            ready(app.sub_app(RenderApp).world(), render_entity(&app, field)),
+            "material edit {frame} must be ready immediately"
+        );
+        verify(&app, field);
+        verify_pixels(&app, camera);
+    }
+    let replacement = app
+        .world()
+        .resource::<Assets<CornMaterial>>()
+        .get(&material)
+        .unwrap()
+        .clone();
+    let replacement = app
+        .world_mut()
+        .resource_mut::<Assets<CornMaterial>>()
+        .add(replacement);
+    app.world_mut()
+        .entity_mut(field)
+        .insert(CornMaterialHandle(replacement));
+    app.world_mut()
+        .resource_mut::<Assets<CornAsset>>()
+        .get_mut(&model)
+        .unwrap()
+        .lod_info
+        .swap(0, 2);
+    app.update();
+    assert!(ready(
+        app.sub_app(RenderApp).world(),
+        render_entity(&app, field)
+    ));
+    verify(&app, field);
+    verify_pixels(&app, camera);
+}
+
+#[test]
+#[ignore = "requires a Vulkan adapter"]
+fn async_carving_keeps_the_previous_gpu_source_visible() {
+    use corn_game_rendering::{generation::CpuGeneration, resource_allocator::CornInstanceData};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let mut app = app();
+    let camera = cameras(&mut app)[0];
+    let (field, _, _) = spawn_field(&mut app);
+    app.world_mut()
+        .get_mut::<CornPipelineConfig>(field)
+        .unwrap()
+        .generation_backend = GenerationBackend::CpuAsync;
+    wait_ready(&mut app, field);
+    let render = render_entity(&app, field);
+    let source = app
+        .sub_app(RenderApp)
+        .world()
+        .resource::<CornResourceAllocator>()
+        .get_instances(render)
+        .unwrap()
+        .buffer_id()
+        .unwrap();
+    let output = buffers(app.sub_app(RenderApp).world(), render);
+    let observed = Arc::new(AtomicUsize::new(0));
+    let observed_system = observed.clone();
+    app.sub_app_mut(RenderApp).add_systems(
+        bevy::render::Render,
+        (move |fields: Query<&GpuCompaction, With<CpuGeneration>>, allocator: Res<CornResourceAllocator>| {
+            if let Ok(compaction) = fields.get(render) {
+                assert!(matches!(allocator.get_instances(render), Some(CornInstanceData::Gpu(id, true)) if *id == source));
+                assert_eq!((*compaction.compacted_buffer, *compaction.indirect_buffer), output);
+                assert!(compaction.is_ready(), "retain the completed draw while CPU generation is pending");
+                observed_system.fetch_add(1, Ordering::Relaxed);
+            }
+        })
+            .after(bevy::render::RenderSystems::ExtractCommands)
+            .before(CpuGeneration::update),
+    );
+    let mut image = Image::new_target_texture(2, 2, TextureFormat::Rgba8UnormSrgb, None);
+    image.data.as_mut().unwrap().fill(255);
+    let image = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+    let CornField::Generated(desc) = &mut *app.world_mut().get_mut::<CornField>(field).unwrap()
+    else {
+        unreachable!();
+    };
+    desc.path_carver = FieldCarver::Image { image };
+    desc.shape = FieldShape::Rectangular(Vec2::splat(10.));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        app.update();
+        verify_pixels(&app, camera);
+        let world = app.sub_app(RenderApp).world();
+        let generation = world
+            .get::<ExtractedCornField>(render)
+            .unwrap()
+            .generation
+            .unwrap();
+        assert!(
+            !generation.gpu && generation.cpu_async,
+            "explicit async CPU generation remains selected"
+        );
+        if world.get::<CpuGeneration>(render).is_none() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "CPU replacement did not finish"
+        );
+    }
+    assert!(observed.load(Ordering::Relaxed) > 0);
+    verify(&app, field);
+}
+
+#[test]
+#[ignore = "requires a Vulkan adapter"]
 fn retained_queue_preserves_corn_and_pbr_meshes() {
     use bevy::{
         core_pipeline::core_3d::Opaque3d,
@@ -1079,10 +1423,12 @@ fn main_program_large_field_stays_visible() {
     assert!(
         app.sub_app(RenderApp)
             .world()
-            .resource::<CornResourceAllocator>()
-            .instance_count(render_entity(&app, field))
+            .get::<ExtractedCornField>(render_entity(&app, field))
             .unwrap()
-            > 1_000_000
+            .generation
+            .unwrap()
+            .gpu,
+        "the demo's image-carved field must use GPU generation"
     );
     verify(&app, field);
     {
@@ -1126,7 +1472,11 @@ fn main_program_large_field_stays_visible() {
             .get_mut(&material)
             .unwrap()
             .frustum_culling = culling;
-        wait_ready(&mut app, field);
+        app.update();
+        assert!(ready(
+            app.sub_app(RenderApp).world(),
+            render_entity(&app, field)
+        ));
         verify(&app, field);
         let pixels = read_pixels(&app, camera);
         assert!(

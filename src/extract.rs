@@ -1,12 +1,12 @@
 //! Resolve changed main-world fields and install their render-world components.
 use crate::{
     CornFieldError,
-    algorithms::generate::{FieldBase, PathCarver, ShapeCarver},
-    asset::{CornAsset, CornModel, PreparedCornAsset},
+    algorithms::generate::{FieldBase, ShapeCarver},
+    asset::{CornAsset, CornModel},
     compaction::{CpuCompaction, GpuCompaction, MainCompactionCamera, check_capacity, field_view},
     field::{CornField, FieldCarver, LoadedFieldDescView},
     generation::{CpuGeneration, GpuGeneration},
-    material::{CornMaterial, CornMaterialHandle, PreparedCornMaterial},
+    material::{CornMaterial, CornMaterialHandle},
     mesh_binding::CornMeshEntityBinding,
     pipeline::{CornDrawMode, CornGenerator, CornPipelineConfig, GenerationBackend},
     render::{CornDrawInvocation, CornRenderContext, CornRenderDecider, DirectCornDraw},
@@ -202,7 +202,6 @@ fn asset_event_id<A: Asset>(event: &AssetEvent<A>) -> AssetId<A> {
 
 fn gpu_generation_supported(view: &LoadedFieldDescView<'_>) -> bool {
     matches!(ShapeCarver::from_field(view), ShapeCarver::None)
-        && matches!(PathCarver::from_field(view), PathCarver::None)
         && matches!(
             FieldBase::from_field(view),
             FieldBase::Empty
@@ -346,8 +345,8 @@ struct FieldAssets<'w> {
     meshes: Res<'w, Assets<Mesh>>,
 }
 
-/// Validation, fallback resolution, task creation, and component ownership all
-/// happen here. Preparation systems only consume the resulting components.
+/// Resolve validation, fallbacks, and generation here. GPU compaction is created
+/// after render assets are prepared so edits can use the current frame's assets.
 fn extract_fields(
     mut commands: Commands,
     fields: Extract<
@@ -371,8 +370,6 @@ fn extract_fields(
         Has<CornMeshEntityBinding>,
     )>,
     retries: Query<MainEntity, Or<(With<PendingCornField>, With<ProceduralCornField>)>>,
-    models: Res<RenderAssets<PreparedCornAsset>>,
-    materials: Res<RenderAssets<PreparedCornMaterial>>,
     meshes: Res<RenderAssets<RenderMesh>>,
     features: Res<SystemFeatures>,
     device: Res<RenderDevice>,
@@ -434,14 +431,22 @@ fn extract_fields(
         let source_changed = old.is_none_or(|(old, ..)| {
             old.field_tick != field.last_changed() || old.generation != resolved_generation
         }) || changes.source_changed.contains(&main);
-        let draw_changed = source_changed
-            || old.is_none_or(|(old, ..)| {
-                old.model != model_handle.0.id()
-                    || old.material != material_handle.0.id()
-                    || old.mesh != mesh
-                    || old.draw != resolved_draw
-            })
-            || changes.draw_changed.contains(&main);
+        let draw_changed = old.is_none_or(|(old, ..)| {
+            old.model != model_handle.0.id()
+                || old.material != material_handle.0.id()
+                || old.mesh != mesh
+                || old.draw != resolved_draw
+        }) || changes.draw_changed.contains(&main);
+        // Async CPU generation can take multiple frames.
+        // Keep the current GPU source and compaction while the replacement job
+        // runs. Its upload updates instance-count dependencies before compaction.
+        let retain_source = resolved_generation.is_some_and(|generation| generation.cpu_async)
+            && resolved_draw.is_some_and(|draw| draw.gpu)
+            && matches!(
+                allocator.get_instances(entity),
+                Some(CornInstanceData::Gpu(_, true))
+            );
+        let compaction_changed = draw_changed || source_changed && !retain_source;
         let world_from_local = transform.affine().into();
         let extracted = ExtractedCornField {
             model: model_handle.0.id(),
@@ -469,9 +474,11 @@ fn extract_fields(
             commands
                 .entity(entity)
                 .remove::<(CpuGeneration, GpuGeneration)>();
-            allocator.deallocate_instances(entity);
+            if !retain_source {
+                allocator.deallocate_instances(entity);
+            }
         }
-        if draw_changed || resolved_draw.is_none() || resolved_generation.is_none() {
+        if compaction_changed || resolved_draw.is_none() || resolved_generation.is_none() {
             commands
                 .entity(entity)
                 .remove::<(CpuCompaction, GpuCompaction)>();
@@ -552,30 +559,8 @@ fn extract_fields(
                 }
                 let has_compaction =
                     old.is_some_and(|(_, cpu, gpu, ..)| if draw.gpu { gpu } else { cpu });
-                if draw_changed || !has_compaction {
-                    if draw.gpu {
-                        match (
-                            models.get(extracted.model),
-                            materials.get(extracted.material),
-                        ) {
-                            (Some(prepared_model), Some(prepared_material))
-                                if Some(&prepared_material.source) == material
-                                    && model.is_some_and(|model| {
-                                        prepared_model.mesh == mesh
-                                            && prepared_model.lod_info == model.lod_info
-                                    }) =>
-                            {
-                                commands.entity(entity).insert(GpuCompaction::new(
-                                    &mut allocator,
-                                    &cache,
-                                    entity,
-                                    prepared_model,
-                                    prepared_material,
-                                ));
-                            }
-                            _ => pending = true,
-                        }
-                    } else if let (Some(instances), Some(camera)) = (
+                if !draw.gpu && (compaction_changed || !has_compaction) {
+                    if let (Some(instances), Some(camera)) = (
                         allocator
                             .get_instances(entity)
                             .and_then(|data| data.cpu_data())

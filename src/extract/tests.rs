@@ -206,7 +206,7 @@ fn unsupported_shader_descriptions_use_cpu_generation() {
         ..default()
     };
     let image = Image::default();
-    assert!(!gpu_generation_supported(&LoadedFieldDescView {
+    assert!(gpu_generation_supported(&LoadedFieldDescView {
         field: &desc,
         carve_image: Some(&image),
     }));

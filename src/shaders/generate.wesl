@@ -26,7 +26,7 @@ struct Generation {
 @compute @workgroup_size(128)
 fn generate(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
     var id: u32 = (group.x + group.y * groups.x) * 128u + lane;
-    if id > config.count {return;}
+    if id >= config.count {return;}
     @if(HEXAGONAL) {
         let row = id*2u/config.width;
         // every other original column adds 1, if the width is even
@@ -44,7 +44,7 @@ fn generate(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) g
     let scale = config.scale_range.x + get_random(seed+3u)*config.scale_range.y;
     let uuid = id;
     @if(IMAGE_CARVE) {
-        let uv = (pos-config.image_origin)*config.image_scale;
+        let uv = config.image_origin + pos*config.image_scale;
         let color = textureSampleLevel(image, image_sampler, uv, 0.0).r;
         let rendered = u32(color>0.5);
     }@else{

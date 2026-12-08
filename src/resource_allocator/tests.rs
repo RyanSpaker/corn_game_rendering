@@ -263,6 +263,7 @@ pub(super) fn gpu_world() -> World {
     world.insert_resource(gpu.3.clone());
     world.init_resource::<CornResourceAllocator>();
     world.init_resource::<CornMeshUniforms>();
+    world.init_resource::<bevy::render::render_asset::RenderAssets<bevy::render::texture::GpuImage>>();
     world.init_resource::<MeshAllocatorSettings>();
     world.init_resource::<MeshAllocator>();
     world.insert_resource(MeshMetadataFallbackBuffer {

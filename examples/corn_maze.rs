@@ -2,11 +2,7 @@
 //! WASD: walk, Shift: sprint, hold RMB: look, F: fly/walk, I: inspector.
 //! In fly mode, Space/Ctrl ascend/descend. Escape releases the mouse.
 use bevy::{
-    camera::Exposure,
-    input::mouse::AccumulatedMouseMotion,
-    light::CascadeShadowConfigBuilder,
-    prelude::*,
-    window::{CursorGrabMode, CursorOptions, PrimaryWindow},
+    camera::Exposure, input::mouse::AccumulatedMouseMotion, light::CascadeShadowConfigBuilder, pbr::AreaLightLuts, prelude::*, window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 use bevy_inspector_egui::{
     bevy_egui::{EguiPlugin, input::EguiWantsInput},
@@ -126,6 +122,18 @@ fn setup(
             Transform::from_xyz(0.0, EYE_HEIGHT, 31.0),
         ))
         .with_children(|parent| {
+            parent.spawn((
+                Name::new("Player Spotlight"),
+                SpotLight{
+                    color: Color::WHITE,
+                    intensity: 10.0,
+                    range: 20.0,
+                    radius: 0.0,
+                    shadow_maps_enabled: false,
+                    ..Default::default()
+                },
+                Transform::from_xyz(0.0, 10.0, 0.0).looking_to(Vec3::NEG_Y, Vec3::NEG_Z)
+            ));
             parent.spawn((
                 Name::new("Player flashlight"),
                 SpotLight {

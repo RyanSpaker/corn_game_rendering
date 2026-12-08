@@ -86,7 +86,7 @@ Jitter and signed scale ranges must be finite, with the scale range ordered.
 `FieldCarver::Image` resolves an image dependency; `FromCarver` uses its dimensions
 for the base extents. Image masks fit the generated grid's X/Z extents: black
 pixels carve paths and white pixels keep corn, using bilinear sampling. Image
-carving uses CPU generation; compaction and drawing can still run on the GPU.
+carving supports GPU generation for rectangular and hexagonal grids.
 Missing image assets remain pending and are retried; image edits invalidate
 instance generation.
 
@@ -119,7 +119,10 @@ descriptions live in `shaders.rs`; mesh bindings live in `mesh_binding.rs`.
 `CornResourceAllocator` manages deferred buffers, bind groups, instance storage,
 and asynchronous GPU readbacks. Reallocated dependencies rebuild bind groups.
 
-Generation and compaction run before the Core3d opaque pass. GPU compaction uses
+Generation and compaction run before the Core3d opaque pass. GPU compaction is
+initialized from the current frame's prepared material and model, so edits can be
+drawn in the same frame. Async CPU generation with GPU drawing keeps the previous
+source visible until the replacement is uploaded. GPU compaction uses
 voting, hierarchical scans, indirect arguments, and stable scatter. The two-level
 prefix hierarchy supports up to **256³ = 16,777,216 instances**. Dispatches span two
 dimensions to respect workgroup-count limits. Instance data uses 32 bytes per
@@ -181,7 +184,7 @@ assert!(!sites.is_empty());
 Bounds are conservative over signed scales and jitter. Compaction provides stable
 scatter through `compact_by` and visibility/LOD selection through `compact_with`.
 CPU algorithms yield between bounded chunks. GPU generation currently supports
-rectangular grid bases without carving; other descriptions fall back to CPU.
+rectangular grid bases with optional image carving; other descriptions fall back to CPU.
 CPU and GPU generation use separate randomization conventions, so integration
 tests compare each backend with its own reference.
 
@@ -203,7 +206,7 @@ implementations. GPU tests compile draw variants with the complete PBR imports,
 compare source/output buffers and indirect arguments, and check rendered pixels.
 They cover backend changes, shared main-camera culling, invalid-asset recovery,
 resource cleanup, scan boundaries, retained PBR/corn phase ownership, loaded GLTF
-LODs, and the main program's million-instance scene. Main-scene raster distance
+LODs, and the main program's textured, image-carved scene. Main-scene raster distance
 is capped for software Vulkan while retaining the complete source and scans.
 
 Enable `CornRenderSettings.performance_logging` for compute-pass diagnostics;

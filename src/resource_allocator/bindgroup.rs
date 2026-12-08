@@ -261,7 +261,8 @@ enum OwnedBinding {
         offset: u64,
         size: Option<BufferSize>,
     },
-    Other
+    TextureView(TextureView),
+    Sampler(Sampler),
 }
 impl OwnedBinding {
     fn matches(&self, binding: &BindingResource) -> bool {
@@ -271,6 +272,8 @@ impl OwnedBinding {
                     && *offset == binding.offset
                     && *size == binding.size
             }
+            (OwnedBinding::TextureView(cached), BindingResource::TextureView(view)) => &**cached == *view,
+            (OwnedBinding::Sampler(cached), BindingResource::Sampler(sampler)) => &**cached == *sampler,
             _ => false,
         }
     }
@@ -328,7 +331,8 @@ impl CornBindGroup {
                         offset: binding.offset,
                         size: binding.size,
                     },
-                    BindingResource::TextureView(_) | BindingResource::Sampler(_) => OwnedBinding::Other,
+                    BindingResource::TextureView(view) => OwnedBinding::TextureView((*view).clone().into()),
+                    BindingResource::Sampler(sampler) => OwnedBinding::Sampler((*sampler).clone().into()),
                     _ => unreachable!("Corn bind group resources currently contain only buffers, textureviews, and samplers")
                 }
             })
@@ -379,7 +383,11 @@ impl CornBindGroupDesc {
                     instance_dependencies.insert(*entity);
                 }
                 CornBindGroupResource::MeshUniformBuffer
-                | CornBindGroupResource::MeshMetadataSlice(_) => {
+                | CornBindGroupResource::MeshMetadataSlice(_)
+                // Images can arrive after this group is first prepared, and
+                // asset edits replace their GPU texture views and samplers.
+                | CornBindGroupResource::Texture2d(_)
+                | CornBindGroupResource::Sampler(_) => {
                     unstable_bindings = true;
                 }
                 _ => {}

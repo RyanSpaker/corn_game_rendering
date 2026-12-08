@@ -2,7 +2,7 @@
 
 fn compile(source: &str, flags: &[(&str, bool)]) {
     let root = wesl::syntax::ModulePath::from_path("/test.wesl");
-    let mut resolver = wesl::VirtualResolver::new();
+    let mut resolver = wesl::resolver::VirtualResolver::new();
     resolver.add_module(root.clone(), source.into());
     resolver.add_module(
         wesl::syntax::ModulePath::from_path("/corn.wesl"),
@@ -17,7 +17,7 @@ fn compile(source: &str, flags: &[(&str, bool)]) {
     for &(key, value) in flags {
         options.features.flags.insert(key.into(), value.into());
     }
-    let wgsl = wesl::compile(&root, &resolver, &wesl::EscapeMangler, &options)
+    let wgsl = wesl::compile(&root, &options, &resolver)
         .unwrap_or_else(|e| panic!("Compiling: {}, with: {:?}, failed: {}", source, flags, e))
         .to_string();
     let module = naga::front::wgsl::parse_str(&wgsl)
@@ -32,10 +32,12 @@ fn compile(source: &str, flags: &[(&str, bool)]) {
 #[test]
 fn compute_shaders_validate() {
     for hex in [true, false] {
-        compile(
-            include_str!("../src/shaders/generate.wesl"),
-            &[("HEXAGONAL", hex)],
-        );
+        for image in [true, false] {
+            compile(
+                include_str!("../src/shaders/generate.wesl"),
+                &[("HEXAGONAL", hex), ("IMAGE_CARVE", image)],
+            );
+        }
     }
     compile(include_str!("../src/shaders/cull.wesl"), &[]);
     compile(include_str!("../src/shaders/scan.wesl"), &[]);

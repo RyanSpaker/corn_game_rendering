@@ -12,6 +12,7 @@ use bevy::{
         diagnostic::RecordDiagnostics,
         extract_component::{ExtractComponent, ExtractComponentPlugin},
         mesh::allocator::MeshAllocator,
+        render_asset::RenderAssets,
         render_resource::{
             BufferUsages, ComputePassDescriptor, PipelineCache, SpecializedComputePipelines,
         },
@@ -128,6 +129,36 @@ pub struct GpuCompaction {
 }
 
 impl GpuCompaction {
+    /// Extraction precedes render-asset preparation and only sees last frame's
+    /// prepared materials/models. Initialize here, before specialization and
+    /// buffer preparation, to dispatch and draw edits in this same frame.
+    fn initialize(
+        mut commands: Commands,
+        fields: Query<(Entity, &ExtractedCornField), (Without<Self>, Without<InvalidCornField>)>,
+        models: Res<RenderAssets<PreparedCornAsset>>,
+        materials: Res<RenderAssets<PreparedCornMaterial>>,
+        mut allocator: ResMut<CornResourceAllocator>,
+        cache: Res<CornPipelineCache>,
+    ) {
+        for (entity, field) in &fields {
+            if field.generation.is_none() || !field.draw.is_some_and(|draw| draw.gpu) {
+                continue;
+            }
+            let (Some(model), Some(material)) =
+                (models.get(field.model), materials.get(field.material))
+            else {
+                continue;
+            };
+            commands.entity(entity).insert(Self::new(
+                &mut allocator,
+                &cache,
+                entity,
+                model,
+                material,
+            ));
+        }
+    }
+
     pub fn new(
         allocator: &mut CornResourceAllocator,
         cache: &CornPipelineCache,
@@ -654,7 +685,9 @@ pub fn install(app: &mut App) {
         .add_systems(
             Render,
             (
-                GpuCompaction::queue_pipelines.in_set(RenderSystems::Specialize),
+                (GpuCompaction::initialize, GpuCompaction::queue_pipelines)
+                    .chain()
+                    .in_set(RenderSystems::Specialize),
                 (
                     select_main_camera,
                     GpuCompaction::prepare,
